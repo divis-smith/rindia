@@ -80,7 +80,7 @@ section.hoy>div{padding:28px 30px;min-width:0}
 .hoy .cifra{font-size:clamp(50px,7vw,84px);font-weight:760;font-stretch:72%;line-height:1;letter-spacing:-.015em;margin:4px 0 6px}
 .hoy .tenue{color:#a9c0de}
 .alcanza{margin-top:26px;display:grid;gap:8px} .alcanza label{font-weight:600;font-size:18px}
-.hoy input.plata{background:#0b2040;border-color:#5f80ab;color:#fff;font-size:30px} .hoy input.plata::placeholder{color:#8fa9cb}
+:is(.hoy,.portada) input.plata{background:#0b2040;border-color:#5f80ab;color:#fff;font-size:30px} :is(.hoy,.portada) input.plata::placeholder{color:#8fa9cb}
 .hoy :focus-visible{outline-color:#fff}
 .alcanza input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--menta);cursor:pointer}
 #veredicto{min-height:3em;color:#d5e1f0} #veredicto b{color:#fff}
@@ -191,15 +191,19 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-i
 .puerta:not(.grande) .portada{justify-content:flex-start;gap:9vh}
 .quincena{display:grid;gap:12px;max-width:530px;font-size:15px;color:#a9c0de}
 .dias{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-.dias>div{height:clamp(56px,9.6vh,84px);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:19px;border:1.5px solid #34567f}
+.dias>div{height:clamp(54px,7vh,72px);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:19px;border:1.5px solid #34567f}
 .dias>.ido{background:#1b3c69;border-color:#1b3c69;color:#7ea0cc}
 .dias>.ahora{grid-column:span 2;background:var(--menta);border-color:var(--menta);color:#0b2340;flex-direction:column;align-items:flex-start;padding:0 16px;line-height:1.15;font-size:15px;font-weight:600}
 .ahora b{font-size:31px;font-weight:750;font-stretch:84%;line-height:1.05}
 .dias>.pago{border:2px solid var(--menta);color:var(--menta);font-weight:650;font-size:17px}
+.prueba{display:grid;gap:12px;max-width:530px} .prueba .titulo{font-size:19px;font-weight:650} .prueba .par{display:grid;grid-template-columns:1fr 1fr;gap:12px} .prueba input.plata{font-size:24px} .prueba .nota{font-size:14px;color:#a9c0de}
+.portada .seg{border-color:#5f80ab} .portada .seg label+label{border-color:#5f80ab} .portada .seg label:has(:checked){background:#fff;color:#0b2340} .portada :focus-visible{outline-color:#fff}
+.quincena p b{color:#fff} .dias.mensual{grid-template-columns:repeat(8,minmax(0,1fr));gap:6px} .mensual>div{font-size:16px} .mensual>.ahora{grid-column:span 3;padding:0 10px;font-size:13px} .mensual>.pago{font-size:12px;border-width:1.5px}
+.ahora.largo b{font-size:23px} .mensual .ahora b{font-size:24px} .mensual .ahora.largo b{font-size:18px} .falta>.ahora{background:#ffb08a;border-color:#ffb08a}
 .razones{list-style:none;margin:0;padding:0;display:grid;gap:22px} .razones b{display:block;font-size:19px;font-weight:650} .razones span{color:var(--suave)}
 .pasar{display:grid;gap:12px;margin-top:34px} .pasar .b{min-height:52px;font-size:17px;border-radius:10px} .pasar .enlace{text-align:center}
 @keyframes marcar{from{opacity:0;transform:scale(.6)}} @keyframes subir{from{opacity:0;transform:translateY(12px)}}
-@media (prefers-reduced-motion:no-preference){.ido svg{animation:marcar .3s calc(var(--n)*70ms) ease-out backwards} .ahora{animation:subir .45s .7s ease-out backwards}}
+@media (prefers-reduced-motion:no-preference){.dias:not(.propia) .ido svg{animation:marcar .3s calc(var(--n)*70ms) ease-out backwards} .dias:not(.propia) .ahora{animation:subir .45s .7s ease-out backwards}}
 @media (max-width:820px){
   .puerta{grid-template-columns:minmax(0,1fr);min-height:0} .portada{padding:calc(24px + env(safe-area-inset-top)) 20px 26px;gap:22px} .portada .marca{font-size:28px}
   .puerta:not(.grande) .portada{padding-bottom:20px} .puerta:not(.grande) .portada>:not(.marca){display:none}
@@ -619,11 +623,11 @@ function formCuenta(c) {
   });
 }
 const proxima = (x, campo) => L.ocurrencias(x, L.periodosPagados(E, campo, x.id), L.sumarDias(hoy(), 800))[0];
-function formFijo(f, tipo = 'gasto') {
+function formFijo(f, tipo = 'gasto', base) {
   const ing = (f?.tipo ?? tipo) === 'ingreso';
   const prox = f ? proxima(f, 'fijoId')?.fecha ?? f.desde : hoy();
   formulario({
-    titulo: `${f ? 'Editar' : 'Nuevo'} ${ing ? 'ingreso' : 'gasto'} fijo`, v: { tipo, nombre: '', cat: ing ? opCats('ingreso')[0]?.[0] : de('cats', 'c3')?.id ?? opCats('gasto')[0]?.[0], cuenta: cuentaUsual(), ...f, fecha: prox },
+    titulo: `${f ? 'Editar' : 'Nuevo'} ${ing ? 'ingreso' : 'gasto'} fijo`, v: { tipo, nombre: '', cat: ing ? opCats('ingreso')[0]?.[0] : de('cats', 'c3')?.id ?? opCats('gasto')[0]?.[0], cuenta: cuentaUsual(), ...base, ...f, fecha: prox },
     campos: v => [
       { n: 'nombre', t: 'text', l: 'Nombre', foco: 1, ayuda: ing ? 'Por ejemplo: sueldo o arriendo que te pagan. Si te pagan por quincena, crea dos: «Quincena 1» y «Quincena 2».' : 'Por ejemplo: arriendo, energía, plan del celular.' },
       { n: 'monto', t: 'plata', l: ing ? 'Cuánto te llega cada mes' : 'Cuánto pagas cada mes', ayuda: 'Si cambia mes a mes, pon un aproximado. Al registrarlo puedes corregirlo.' },
@@ -961,11 +965,29 @@ const archivoCopia = '<input type="file" id="archivo" accept=".json,application/
 const marca = (barras, sol) => `<path d="M45 62H62L78 78H61Z" fill="${sol}"/><path d="M27 22H41V78H27ZM41 22H55A18.5 18.5 0 0 1 55 59H41V47H54.5A6.5 6.5 0 0 0 54.5 34H41Z" fill="${barras}"/>`;
 const chulo = '<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l5 5 9-10"/></svg>';
 /* Marco de todas las pantallas de entrada. La quincena de muestra solo sale antes de tener datos, para que nadie la confunda con los suyos. */
+let prueba = { pago: 0, fijo: 0, cada: 'quincena' }; // lo que escribe en la bienvenida; vive solo en memoria
+function quincenaDePrueba() {
+  const { pago, fijo, cada } = prueba, mes = cada === 'mes', dias = mes ? 30 : 15, resto = pago - fijo;
+  const celda = (hoyTexto, monto) => `<div class="ahora ${plata(monto).length > 8 ? 'largo' : ''}">${hoyTexto}<b class="num">${plata(monto)}</b></div>`;
+  if (!pago) return `<div class="dias" role="img" aria-label="Una quincena de ejemplo: ocho días pasados, hoy puedes gastar 38.000 pesos y el día 15 llega el pago">${Array.from({ length: 15 }, (_, i) => i + 1).map(n => n < 9 ? `<div class="ido" style="--n:${n}">${chulo}</div>` : n === 9 ? celda('Hoy puedes gastar', 38000) : n === 15 ? '<div class="pago">Pago</div>' : `<div>${n}</div>`).join('')}</div><p>Ejemplo de una quincena</p>`;
+  const falta = resto < 0, monto = falta ? -resto : Math.floor(resto / dias);
+  return `<div class="dias propia ${mes ? 'mensual' : ''} ${falta ? 'falta' : ''}" aria-hidden="true">${celda(falta ? 'Te faltarían' : mes ? 'Podrías al día' : 'Podrías gastar al día', monto)}${Array.from({ length: dias - 2 }, (_, i) => `<div>${i + 2}</div>`).join('')}<div class="pago">Pago</div></div>
+    <p role="status">${falta ? `Tus pagos fijos pasan por ${$$(monto)} lo que te entra. Rindia te muestra qué viene para que decidas qué mover.` : `Te quedan ${$$(resto)} libres. En ${dias} días son <b>${$$(monto)} por día</b>.`}</p>`;
+}
+const formPrueba = () => `<div class="prueba"><p class="titulo">Pruébala con tus números</p>
+  <div class="seg" role="radiogroup" aria-label="Cada cuánto te pagan">${[['quincena', 'Me pagan por quincena'], ['mes', 'Me pagan cada mes']].map(([k, t]) => `<label><input type="radio" name="pr-cada" value="${k}" ${prueba.cada === k ? 'checked' : ''}>${t}</label>`).join('')}</div>
+  <div class="par"><div class="campo"><label for="pr-pago">Me pagan</label><input id="pr-pago" class="plata" data-plata inputmode="numeric" autocomplete="off" placeholder="$0" value="${prueba.pago ? plata(prueba.pago) : ''}"></div>
+  <div class="campo"><label for="pr-fijo">Pago fijo</label><input id="pr-fijo" class="plata" data-plata inputmode="numeric" autocomplete="off" placeholder="$0" aria-describedby="pr-nota" value="${prueba.fijo ? plata(prueba.fijo) : ''}"></div></div>
+  <p class="nota" id="pr-nota">Pago fijo es tu arriendo, servicios y cuotas en ese mismo tiempo. Aquí no se guarda nada.</p></div>`;
+document.addEventListener('input', e => {
+  const i = e.target; if (!/^pr-(pago|fijo)$/.test(i.id) && i.name !== 'pr-cada') return;
+  if (i.name === 'pr-cada') prueba.cada = i.value; else prueba[i.id.slice(3)] = L.leerMonto(i.value);
+  $('#quincena').innerHTML = quincenaDePrueba();
+});
 function entrada(contenido, grande) {
-  const dias = Array.from({ length: 15 }, (_, i) => i + 1).map(n => n < 9 ? `<div class="ido" style="--n:${n}">${chulo}</div>` : n === 9 ? '<div class="ahora">Hoy puedes gastar<b class="num">$38.000</b></div>' : n === 15 ? '<div class="pago">Pago</div>' : `<div>${n}</div>`).join('');
   return `<div class="puerta ${grande ? 'grande' : ''}"><aside class="portada"><div class="marca"><svg aria-hidden="true" viewBox="25 20 55 60" width="38" height="38">${marca('#fff', '#45d19b')}</svg>Rindia</div>
     <${grande ? 'h1' : 'p'} class="lema">Haz que tu plata rinda cada día</${grande ? 'h1' : 'p'}>
-    ${grande ? `<div class="quincena"><div class="dias" role="img" aria-label="Una quincena de ejemplo: ocho días pasados, hoy puedes gastar 38.000 pesos y el día 15 llega el pago">${dias}</div>Ejemplo de una quincena</div>` : `<svg class="horizonte" aria-hidden="true" viewBox="25 20 55 60">${marca('#1b3c69', '#45d19b')}</svg>`}</aside>${contenido}</div>`;
+    ${grande ? `${formPrueba()}<div class="quincena" id="quincena">${quincenaDePrueba()}</div>` : `<svg class="horizonte" aria-hidden="true" viewBox="25 20 55 60">${marca('#1b3c69', '#45d19b')}</svg>`}</aside>${contenido}</div>`;
 }
 const privacidad = WEB ? '<p class="chico" style="margin-top:22px"><a class="enlace" href="privacidad.html">Política de privacidad</a></p>' : '';
 const PUERTAS = {
@@ -1115,6 +1137,7 @@ document.addEventListener('submit', e => {
   if (e.target.id !== 'arranque') return; e.preventDefault(); errorLectura = '';
   const m = n => L.leerMonto(e.target.elements[n].value);
   guardar(() => { E.cuentas = [{ id: nid(), nombre: 'Efectivo', tipo: 'efectivo', inicial: m('efectivo') }]; if (m('nequi')) E.cuentas.push({ id: nid(), nombre: 'Nequi', tipo: 'billetera', inicial: m('nequi') }); if (m('banco')) E.cuentas.push({ id: nid(), nombre: 'Banco', tipo: 'banco', inicial: m('banco') }); });
+  if (prueba.pago) { formFijo(undefined, 'ingreso', { nombre: prueba.cada === 'mes' ? 'Sueldo' : 'Quincena 1', monto: prueba.pago }); prueba = { pago: 0, fijo: 0, cada: 'quincena' }; } // sigue con lo que ya escribió en la bienvenida
 });
 document.addEventListener('change', e => {
   const i = e.target;
