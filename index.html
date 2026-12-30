@@ -177,6 +177,8 @@ body.solo{display:block;background:var(--hoja);padding:0} body.solo .menu{displa
 @media (prefers-reduced-motion:no-preference){.barra i{transition:width .3s} .d>i{transition:transform .25s ease-out}}
 @media print{.menu,.cabeza .b,.acciones,#tostada{display:none!important} body{display:block;background:#fff}}
 .inicio>h1+p{margin-top:12px}
+/* Ayuda sin JavaScript: sale sola a los 6 segundos si la aplicación no arrancó. */
+#abriendo .tarda{visibility:hidden;animation:tarda 1ms 6s forwards} @keyframes tarda{to{visibility:visible}} #abriendo li{margin-top:8px}
 .codigo{font-size:clamp(21px,6.2vw,32px);font-weight:750;font-stretch:78%;background:var(--hoja);border:2px dashed var(--marca);border-radius:var(--r);padding:16px 12px;margin-top:20px;text-align:center;user-select:all;font-variant-numeric:tabular-nums}
 .b:disabled{opacity:.6;cursor:wait}
 .pasos{margin:22px 0 0;padding-left:26px;display:grid;gap:14px;font-size:18px} .pasos svg{vertical-align:-4px} .pasos li::marker{font-weight:700;color:var(--marca)}
@@ -213,7 +215,7 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-i
 </head>
 <body class="solo">
 <header class="menu" id="menu"><div class="fila-marca"><button class="marca" data-ir="inicio" aria-label="Rindia, ir al inicio"><svg aria-hidden="true" viewBox="25 20 55 60" width="29" height="29"><path d="M45 62H62L78 78H61Z" fill="var(--verde)"/><path d="M27 22H41V78H27ZM41 22H55A18.5 18.5 0 0 1 55 59H41V47H54.5A6.5 6.5 0 0 0 54.5 34H41Z" fill="currentColor"/></svg>Rindia</button><button class="b abre-menu" aria-expanded="false" aria-controls="secciones">Menú</button></div><nav id="secciones" aria-label="Secciones"></nav></header>
-<main><div class="inicio" id="abriendo" role="status"><h1>Abriendo Rindia…</h1></div></main>
+<main><div class="inicio" id="abriendo" role="status"><h1>Abriendo Rindia…</h1><noscript><style>#abriendo>h1,#abriendo .tarda{display:none}</style><h1>Falta activar JavaScript</h1><p>Este navegador tiene apagado JavaScript y Rindia lo necesita para funcionar.</p><p style="margin-top:16px"><b>En iPhone:</b></p><ol><li>Abre <b>Ajustes</b>, entra a <b>Apps</b> y toca <b>Safari</b>.</li><li>Baja hasta <b>Avanzado</b> y activa <b>JavaScript</b>.</li><li>Cierra Rindia del todo y ábrela otra vez.</li></ol></noscript><div class="tarda"><p style="margin-top:12px">Está tardando más de lo normal. Cierra Rindia y ábrela otra vez. Si sigue igual, revisa que JavaScript esté activo.</p><p style="margin-top:16px"><b>En iPhone:</b></p><ol><li>Abre <b>Ajustes</b>, entra a <b>Apps</b> y toca <b>Safari</b>.</li><li>Baja hasta <b>Avanzado</b> y activa <b>JavaScript</b>.</li><li>Cierra Rindia del todo y ábrela otra vez.</li></ol></div></div></main>
 <dialog id="dialogo"></dialog>
 <div id="tostada" role="status" hidden></div>
 <script>
