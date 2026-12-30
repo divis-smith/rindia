@@ -177,12 +177,34 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-i
 }
 </style>
 </head>
-<body>
+<body class="solo">
 <header class="menu" id="menu"><div class="fila-marca"><div class="marca"><svg aria-hidden="true" viewBox="25 20 55 60" width="29" height="29"><path d="M45 62H62L78 78H61Z" fill="var(--verde)"/><path d="M27 22H41V78H27ZM41 22H55A18.5 18.5 0 0 1 55 59H41V47H54.5A6.5 6.5 0 0 0 54.5 34H41Z" fill="currentColor"/></svg>Rindia</div><button class="b abre-menu" aria-expanded="false" aria-controls="secciones">Menú</button></div><nav id="secciones" aria-label="Secciones"></nav></header>
-<main></main>
+<main><div class="inicio" id="abriendo" role="status"><h1>Abriendo Rindia…</h1></div></main>
 <dialog id="dialogo"></dialog>
 <div id="tostada" role="status" hidden></div>
 <script>
+/* Si algo impide abrir, se explica en pantalla en vez de quedar en blanco. Va aparte para funcionar aunque falle el resto. */
+(function () {
+  var detalle = '';
+  function aviso(lento) {
+    var n = document.getElementById('abriendo'); if (!n) return;
+    n.innerHTML = '<h1></h1><p style="margin-top:12px"></p><button class="b p" style="margin-top:22px">Volver a cargar</button><p class="suave" style="margin-top:22px"></p>';
+    n.children[0].textContent = lento ? 'Está tardando en abrir' : 'Rindia no pudo abrir';
+    n.children[1].textContent = lento ? 'Revisa tu conexión a internet y vuelve a cargar.' : 'Tus datos no se borraron. Vuelve a cargar; si sigue igual, envía una captura de esta pantalla.';
+    n.children[3].textContent = detalle;
+    n.children[2].onclick = function () { // quita solo los archivos guardados de la aplicación, nunca los datos
+      var ir = function () { location.reload(); }; setTimeout(ir, 2500);
+      try { navigator.serviceWorker.getRegistrations().then(function (l) { l.forEach(function (r) { r.unregister(); }); }, function () {}); } catch (e) {}
+      try { caches.keys().then(function (l) { return Promise.all(l.filter(function (k) { return k.indexOf('rindia-') === 0; }).map(function (k) { return caches.delete(k); })); }).then(ir, ir); } catch (e) { ir(); }
+    };
+  }
+  addEventListener('error', function (e) { if (document.getElementById('abriendo')) { detalle = 'Detalle: ' + (e.message || 'sin mensaje') + ' (' + (e.lineno || 0) + ':' + (e.colno || 0) + ')'; aviso(false); } });
+  document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { aviso(false); }, 0); });
+  setTimeout(function () { if (!detalle) aviso(document.readyState === 'loading'); }, 12000);
+})();
+</script>
+<script>
+(() => {
 /* ===== Lógica: funciones puras, sin pantalla. Los montos son pesos enteros y las fechas 'AAAA-MM-DD'. ===== */
 const Logica = (() => {
   const LIQUIDAS = ['efectivo', 'banco', 'billetera'];
@@ -996,11 +1018,13 @@ document.addEventListener('input', e => {
 });
 // Botón atrás de Android: devuelve true si ya hizo algo.
 window.atras = () => { if (dlg.open) { dlg.close(); return true; } if (puerta === 'codigo') { ACC['volver-abrir'](); return true; } if (puerta === 'crear' && !pendiente && !errorLectura) { puerta = 'presenta'; pintar(); return true; } if (!puerta && vista !== 'inicio') { ir('inicio'); return true; } return false; };
-if (WEB) { navigator.serviceWorker?.register('sw.js').catch(() => {}); if (INSTALADA) navigator.storage?.persist?.().catch(() => {}); }
 if (Clave.hay) { arrancar(); pintar(); }
 else if (window.Movil?.recargar) Movil.recargar();
 else { document.body.classList.add('solo'); $('main').innerHTML = '<div class="inicio"><h1>No se puede cifrar aquí</h1><p style="margin-top:12px">Este navegador no permite proteger tus datos. Abre el archivo desde tu computador con Chrome o Edge actualizado.</p></div>'; }
+// Va de último y protegido: hay navegadores que niegan este permiso, y la aplicación debe abrir igual.
+if (WEB) try { navigator.serviceWorker?.register('sw.js')?.catch(() => {}); if (INSTALADA) navigator.storage?.persist?.()?.catch(() => {}); } catch {}
 
+})();
 </script>
 </body>
 </html>
