@@ -78,6 +78,8 @@ main{padding:28px clamp(16px,3.4vw,44px) 80px;max-width:1160px;width:100%}
 .dos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr));gap:18px;margin-top:18px;align-items:start}
 .pila{display:grid;gap:18px}
 
+.anota{background:var(--hoja);border-radius:var(--r);padding:16px 18px;margin-bottom:14px} .anota label{font-weight:600;font-size:18px} .anota .par{display:flex;gap:10px;margin:8px 0} .anota .par input{flex:1;min-height:48px;font-size:18px} .anota .par .b{min-height:48px} #frase-ve{color:var(--suave)} #frase-ve b{color:var(--tinta)} #frase-mas{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center} #frase-mas .b{margin-top:8px} #frase-mas .enlace{min-height:44px}
+.va-hoy{margin-top:14px} .va-hoy .barra{background:var(--p-caja);border-radius:4px} .va-hoy .barra i{background:var(--d-queda)} .va-hoy .barra.pasada i{background:var(--d-punto)}
 .rapidos{display:flex;align-items:center;gap:10px;margin-bottom:18px;overflow-x:auto;padding:4px;margin-inline:-4px;scrollbar-width:none} .rapidos>*{flex:none} .rapidos>span{font-weight:600;margin-right:4px} .rapidos .b{min-height:44px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .rapidos .b b{margin-left:4px}
 /* Lo que puedes gastar hoy y la quincena. El nivel de cada día es la plata que queda para ese día. */
 section.hoy{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);background:var(--panel);color:var(--p-tinta);border-radius:var(--r)}
@@ -527,7 +529,41 @@ const Logica = (() => {
     for (const d of sel.deudas) { const o = e.deudas.find(x => x.id === d.id); o.inicial += d.saldo - saldoDeuda(e, o); }
   }
 
-  return { validarNovedades, novedades, sumarNovedades, LIQUIDAS, iso, aFecha, sumarDias, diasEntre, mesDe, sumarMes, finDeMes, fechaEnMes, suma, leerMonto, saldos, saldoDeuda, ahorrado, ocurrencias, periodosPagados, pendientes, disponible, guardarParaOtroMes, diasDelMes, cierre, simular, esPlaneado, frecuentes, totalMes, porCategoria, patrimonio, gastoPromedio, salidaDeuda, eaAMensual, cuotaCredito, ahorroFuturo, validar };
+  /* Entiende «almuerzo 12 mil nequi» o «ayer pasaje 3.500»: monto, en qué, cuenta, categoría y fecha. Devuelve null si no hay un monto claro. */
+  const llano = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ ]+/g, ' ').replace(/ +/g, ' ').trim();
+  const PISTAS = [['c2', /arriendo|alquiler/], ['c9', /deuda|prestamo/], ['c4', /recarga|datos|internet|minutos|celular/], ['c3', /\bluz\b|energia|agua|\bgas\b|recibo|netflix|spotify|suscripcion/], ['c1', /pasaje|\bbus|taxi|\buber|didi|gasolina|moto|parqueadero|peaje|transporte/],
+    ['c5', /copia|fotocopia|universidad|semestre|matricula|libro|cuaderno|impresion/], ['c6', /medic|droga|farmacia|doctor|cita|pastilla|odontolog/], ['c8', /ropa|zapato|tenis|camis|pantalon|gorra|media/], ['c7', /cine|cerveza|salida|fiesta|juego|regalo|trago|discoteca|paseo/],
+    ['c0', /almuerzo|desayuno|comida|mercado|empanada|pan\b|cafe|tinto|gaseosa|jugo|helado|pizza|hamburguesa|perro|pollo|carne|fruta|arepa|tienda|dulce|snack|merienda|cena|domicilio|agua/]];
+  const PISTAS_ENTRA = /^(me pagaron|me pago|me dieron|me llego|me consignaron|recibi|entro|entraron|vendi|gane)\b/;
+  function leerGasto(e, texto, hoy, cuentaUsual) {
+    let t = ' ' + String(texto).trim().replace(/\s+/g, ' ') + ' ', fecha = hoy;
+    t = t.replace(/ (hoy|ayer|anteayer|antier)(?= )/i, (_, d) => { if (!/hoy/i.test(d)) fecha = sumarDias(hoy, /^ayer$/i.test(d) ? -1 : -2); return ''; });
+    const nums = [...t.matchAll(/\$? ?(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,2})?)( ?(?:mil|k|lucas|barras|millon(?:es)?|palos?)(?= )|(?= ))( ?pesos)?/gi)].map(m => {
+      const miles = /^\d{1,3}([.,]\d{3})+$/.test(m[1]), n = miles ? Number(m[1].replace(/\D/g, '')) : Number(m[1].replace(',', '.')), u = m[2].trim().toLowerCase();
+      return { trozo: m[0], i: m.index, claro: !!u || miles || /\$|pesos/i.test(m[0]), n: Math.round(n * (!u ? 1 : /^(millon|palo)/.test(u) ? 1e6 : 1000)) };
+    });
+    const m = nums.reduce((a, x) => !a || x.claro > a.claro || x.claro === a.claro && x.n > a.n ? x : a, null);
+    if (!m || m.n < 50 || m.n > 999999999) return null;
+    t = t.slice(0, m.i) + ' ' + t.slice(m.i + m.trozo.length);
+    let cuenta = '';
+    for (const c of [...e.cuentas].sort((a, b) => b.nombre.length - a.nombre.length)) { // «con nequi», «de la cuenta nu»
+      const todo = llano(c.nombre), corto = todo.replace(/^(mi |la )?(cuenta|banco|tarjeta)( de)? /, ''), w = t.split(' ');
+      for (const n of [todo, corto]) { const k = n.split(' '), i = w.findIndex((_, j) => k.every((x, q) => llano(w[j + q] || '') === x)); if (n && i > 0) { let a = i; while (a > 1 && /^(con|por|de|desde|en|la|mi|cuenta|a|al)$/i.test(w[a - 1])) a--; w.splice(a, i - a + k.length); t = w.join(' '); cuenta = c.id; break; } }
+      if (cuenta) break;
+    }
+    const tipo = PISTAS_ENTRA.test(llano(t)) ? 'ingreso' : 'gasto';
+    let nota = t.replace(/\s+/g, ' ').trim(); if (tipo === 'gasto') nota = nota.replace(/^(gast[eé]|pagu[eé]|compr[eé])( |$)/i, '');
+    nota = nota.replace(/^(en|de|por|un|una|el|la|para)( |$)/i, '').replace(/ (en|de|por|a|con|para)$/i, '').replace(/^[,.;:\- ]+|[,.;:\- ]+$/g, '').slice(0, 80); nota = nota && nota[0].toUpperCase() + nota.slice(1);
+    const k = llano(nota), igual = k && [...e.movs].reverse().find(x => x.tipo === tipo && !esPlaneado(x) && llano(x.nota || '') === k), hay = id => e.cats.some(c => c.id === id && c.tipo === tipo);
+    const cat = igual && hay(igual.cat) ? igual.cat : tipo === 'gasto' ? [PISTAS.find(([id, r]) => r.test(k) && hay(id))?.[0], 'c10'].find(hay) || e.cats.find(c => c.tipo === 'gasto')?.id : ['c14'].find(hay) || e.cats.find(c => c.tipo === 'ingreso')?.id;
+    if (!cat) return null;
+    // Si se parece a un pago que ya está anotado como fijo o cuota, se avisa para no contarlo dos veces.
+    const palabras = k.split(' ').filter(x => x.length > 3 && !/^(pago|pague|cuota|para|cuenta|pagaron|dieron|llego)$/.test(x));
+    const planeado = palabras.length ? pendientes(e, sumarDias(hoy, 20)).find(p => { const n = llano(p.nombre).split(' '); return palabras.some(x => n.includes(x)); }) : undefined;
+    return { tipo, monto: m.n, nota, cat, cuenta: cuenta || igual?.cuenta || cuentaUsual, fecha, planeado };
+  }
+
+  return { leerGasto, validarNovedades, novedades, sumarNovedades, LIQUIDAS, iso, aFecha, sumarDias, diasEntre, mesDe, sumarMes, finDeMes, fechaEnMes, suma, leerMonto, saldos, saldoDeuda, ahorrado, ocurrencias, periodosPagados, pendientes, disponible, guardarParaOtroMes, diasDelMes, cierre, simular, esPlaneado, frecuentes, totalMes, porCategoria, patrimonio, gastoPromedio, salidaDeuda, eaAMensual, cuotaCredito, ahorroFuturo, validar };
 })();
 if (typeof module !== 'undefined') module.exports = Logica;
 
@@ -866,6 +902,20 @@ function detalleDia(f) {
     : x.cuando === 'hoy' ? (x.gasto ? `Hoy llevas ${$$(x.gasto)}. Ya está descontado.` : 'Hoy no has anotado gastos.') + (diaVisto ? '' : ' Toca otro día para ver qué pasó o qué viene.') : x.cuando === 'pago' ? '' : !l.length ? 'No hay pagos para este día.' : x.cuando === 'futuro' ? 'Ya está descontado de lo que puedes gastar.' : L.mesDe(f) === L.mesDe(hoy()) ? 'Sale del pago que llega antes.' : `Es de ${conAnio(L.mesDe(f))}: no está descontado de lo que puedes gastar en ${elMes(hoy())}.`;
   return `<h3>${esc(titulo)}</h3>${frase ? `<p>${frase}</p>` : ''}${l.length ? `<ul>${l.slice(0, 5).map(([a, b, c]) => `<li><span>${esc(a)} <small>${b}</small></span>${$$(c)}</li>`).join('')}</ul>${l.length > 5 ? `<p>Y ${plural(l.length - 5, 'más', 'más')}.</p>` : ''}` : ''}`;
 }
+/* Anotar escribiendo una frase: mientras se escribe se muestra lo que se va a guardar. */
+const EJEMPLO_FRASE = 'Escribe en qué y cuánto. Por ejemplo: pasaje 3.500 efectivo.';
+function pintarFrase() {
+  const i = $('#frase'); if (!i) return;
+  const t = i.value.trim(), r = t && L.leerGasto(E, t, hoy(), cuentaUsual()), n = $('#frase-ve'), p = r?.planeado;
+  n.innerHTML = !t ? EJEMPLO_FRASE : !r ? 'Falta cuánto fue. Por ejemplo: 12.000 o 12 mil.' : p ? `<b>«${esc(p.nombre)}» ya está en tus pagos.</b> Márcalo ahí para no contarlo dos veces.`
+    : `<b>${r.tipo === 'ingreso' ? 'Entran' : 'Salen'} ${$$(r.monto)}</b> ${r.tipo === 'ingreso' ? 'a' : 'de'} ${esc(nomCta(r.cuenta))}${r.nota ? `. ${esc(r.nota)}` : ''}, en ${esc(nomCat(r.cat))}${r.fecha === hoy() ? '' : `, ${cuando(r.fecha)}`}.`;
+  $('#frase-mas').innerHTML = !r ? '' : p ? `<button type="button" class="b" data-a="pagar" data-clase="${p.clase}" data-id="${esc(p.id)}" data-per="${p.periodo}">${p.tipo === 'ingreso' ? 'Ya llegó' : 'Ya pagué'}</button><button type="submit" class="enlace">Es otra cosa, anotarla</button>` : '<button type="button" class="enlace" data-a="frase-cambia">Cambiar algo</button>';
+}
+/* Cuánto va hoy frente a lo que se podía gastar esta mañana. Lo apartado para metas ya no cuenta. */
+function vaHoy() {
+  const g = L.suma(E.movs.filter(m => m.tipo === 'gasto' && !L.esPlaneado(m) && m.fecha === hoy()), m => m.monto), d = L.disponible(E, hoy()), p = Math.max(0, Math.floor((d.libre + g) / d.dias)); // lo de hoy se devuelve: así estaba la cuenta esta mañana
+  return g ? `<div class="va-hoy"><p>Hoy llevas ${$$(g)} ${g > p ? `y podías ${$$(p)}` : `de los ${$$(p)} que podías`}.</p>${barra(g, p, 1)}</div>` : '';
+}
 function pintarCompra() {
   if (!$('#cal')) return;
   const r = L.simular(E, hoy(), compra), c = $('#cal');
@@ -916,8 +966,8 @@ const VISTAS = {
     const fila = (t, n) => n ? `<tr><td>${t}</td><td>${$$(-n)}</td></tr>` : '';
     const tope = Math.ceil(Math.max(d.libre * 1.15, 100000) / 10000) * 10000, rap = L.frecuentes(E, hoy());
     const pasado = L.sumarMes(este, -1), c = L.cierre(E, pasado, hoy()), nuevoCierre = c && E.cierreVisto !== pasado && +hoy().slice(8) <= 7;
-    return cabeza('Inicio') + (nuevoCierre ? `<div class="aviso"><span><b>Cerró ${elMes(pasado)}.</b> ${c.libre >= 0 ? `Quedaste con ${$$(c.libre)} libres.` : `Te faltaron ${$$(-c.libre)}.`}</span><button class="b p" data-a="mes-cierre" data-m="${pasado}">Ver el cierre</button></div>` : '') + (rap.length ? `<section class="rapidos" aria-label="Anotar un gasto de hoy con un toque"><span>Anotar hoy</span>${rap.map(r => `<button class="b" data-a="rapido" data-k="${esc(r.clave)}">${esc(r.nota || nomCat(r.cat))} <b class="num">${plata(r.monto)}</b></button>`).join('')}</section>` : '') + `<section class="hoy"><div>${d.libre >= 0
-      ? `<p id="rotulo">Puedes gastar cada día</p><p class="cifra num" id="cifra">${plata(d.porDia)}</p><p class="tenue">${hasta}, ${d.dias === 1 ? (d.ingreso ? 'que es mañana' : 'que es hoy') : `${d.ingreso ? 'faltan' : 'quedan'} ${d.dias} días`}</p>
+    return cabeza('Inicio') + (nuevoCierre ? `<div class="aviso"><span><b>Cerró ${elMes(pasado)}.</b> ${c.libre >= 0 ? `Quedaste con ${$$(c.libre)} libres.` : `Te faltaron ${$$(-c.libre)}.`}</span><button class="b p" data-a="mes-cierre" data-m="${pasado}">Ver el cierre</button></div>` : '') + `<form id="anota" class="anota" autocomplete="off"><label for="frase">¿En qué gastaste?</label><div class="par"><input id="frase" type="text" maxlength="120" enterkeyhint="done" placeholder="almuerzo 12.000" aria-describedby="frase-ve"><button class="b p">Anotar</button></div><p id="frase-ve" class="chico" role="status"></p><div id="frase-mas"></div></form>` + (rap.length ? `<section class="rapidos" aria-label="Anotar un gasto de hoy con un toque"><span>Lo de siempre</span>${rap.map(r => `<button class="b" data-a="rapido" data-k="${esc(r.clave)}">${esc(r.nota || nomCat(r.cat))} <b class="num">${plata(r.monto)}</b></button>`).join('')}</section>` : '') + `<section class="hoy"><div>${d.libre >= 0
+      ? `<p id="rotulo">Puedes gastar cada día</p><p class="cifra num" id="cifra">${plata(d.porDia)}</p><p class="tenue">${hasta}, ${d.dias === 1 ? (d.ingreso ? 'que es mañana' : 'que es hoy') : `${d.ingreso ? 'faltan' : 'quedan'} ${d.dias} días`}</p>${vaHoy()}
         ${g && g.guardar > 0 ? `<p class="ojo"><b>Guarda ${$$(Math.min(g.guardar, d.libre))} para ${elMes(g.mes)}.</b> Tu próximo pago llega el ${nomDia(g.ingreso.fecha)}. ${g.falta ? `Aun así te faltarían ${$$(g.falta)} para los pagos de esos días.` : `Si lo guardas, en ${elMes(este)} te quedan ${$$(g.parejo)} al día.`}</p>` : ''}
         <div class="alcanza"><label for="compra">¿Me alcanza para algo de…?</label><input id="compra" class="plata" data-plata inputmode="numeric" autocomplete="off" placeholder="$0" value="${compra ? plata(compra) : ''}">
         <input type="range" id="compra-barra" aria-label="Valor de la compra" min="0" max="${tope}" step="${tope > 2000000 ? 10000 : 1000}" value="${compra}"><p id="veredicto" role="status"></p>
@@ -1042,7 +1092,7 @@ function pintar() {
   const dc = E.ultimaCopia ? L.diasEntre(E.ultimaCopia, hoy()) : Infinity;
   const aviso = E.ejemplo ? '<div class="aviso"><span>Estos son datos de ejemplo.</span><button class="b p" data-a="quitar-ejemplo">Empezar con los míos</button></div>'
     : !PC && vista !== 'datos' && E.movs.length >= 5 && dc > 7 ? `<div class="aviso"><span>${dc === Infinity ? 'Aún no tienes copia de seguridad.' : `Tu última copia es de hace ${dc} días.`}</span><button class="b" data-a="copia">Descargar copia</button></div>` : '';
-  $('main').innerHTML = aviso + VISTAS[vista][1](); calcular(); pintarCompra();
+  $('main').innerHTML = aviso + VISTAS[vista][1](); calcular(); pintarCompra(); pintarFrase();
 }
 function ir(v) { vista = v; mesCierre = ''; compra = 0; diaVisto = ''; mesCal = ''; $('#menu').classList.remove('abierto'); $('.abre-menu').setAttribute('aria-expanded', 'false'); pintar(); scrollTo(0, 0); }
 
@@ -1272,6 +1322,7 @@ const ACC = {
   dia: d => { diaVisto = d.f; for (const b of document.querySelectorAll('.d')) b.setAttribute('aria-pressed', b.dataset.f === d.f); $('#detalle').innerHTML = detalleDia(d.f); },
   probar: d => { compra = +d.n; $('#compra').value = plata(compra); $('#compra-barra').value = compra; pintarCompra(); $('#compra-barra').focus({ preventScroll: true }); },
   rapido: d => { const r = L.frecuentes(E, hoy()).find(x => x.clave === d.k); if (r) guardar(() => { E.movs.push({ id: nid(), tipo: 'gasto', monto: r.monto, nota: r.nota, cuenta: r.cuenta, fecha: hoy(), cat: r.cat }); }, `${r.nota || nomCat(r.cat)}, ${plata(r.monto)}: anotado en ${nomCta(r.cuenta)}.`); },
+  'frase-cambia': () => { const r = L.leerGasto(E, $('#frase').value, hoy(), cuentaUsual()); if (r) { delete r.planeado; formMov(r); } },
   comprar: () => formMov({ monto: compra }), 'sin-compra': () => { compra = 0; $('#compra').value = ''; $('#compra-barra').value = 0; pintarCompra(); $('#compra').focus(); },
   bloquear, empezar: () => { puerta = 'crear'; pintar(); scrollTo(0, 0); }, olvide: () => { puerta = 'codigo'; pintar(); }, 'volver-presenta': () => { puerta = 'presenta'; pintar(); scrollTo(0, 0); }, 'volver-abrir': () => { puerta = 'abrir'; pintar(); }, 'cambiar-clave': formClave, 'otro-codigo': formCodigo,
   csv: () => E.movs.length ? descargar(`Movimientos ${hoy()}.csv`, aCSV(), 'text/csv') : tostada('Todavía no hay movimientos.'), carpeta: () => PC.abrirCarpeta(), restaurar: () => $('#archivo').click(), agregar: () => $('#novedades').click(),
@@ -1283,6 +1334,11 @@ document.addEventListener('click', e => {
   if (b.matches('.abre-menu')) b.setAttribute('aria-expanded', $('#menu').classList.toggle('abierto')); else if (b.dataset.ir) ir(b.dataset.ir); else ACC[b.dataset.a](b.dataset);
 });
 document.addEventListener('submit', e => {
+  if (e.target.id === 'anota') {
+    e.preventDefault(); const i = $('#frase'), r = L.leerGasto(E, i.value, hoy(), cuentaUsual());
+    if (!r || r.planeado && !e.submitter?.matches('.enlace')) { i.focus(); return; }
+    const { planeado, ...m } = r; return guardar(() => { E.movs.push({ id: nid(), ...m }); }, `${m.nota || nomCat(m.cat)}, ${plata(m.monto)}: anotado en ${nomCta(m.cuenta)}.`);
+  }
   if (e.target.id !== 'arranque') return; e.preventDefault(); errorLectura = '';
   const m = n => L.leerMonto(e.target.elements[n].value);
   guardar(() => { E.cuentas = [{ id: nid(), nombre: 'Efectivo', tipo: 'efectivo', inicial: m('efectivo') }]; if (m('nequi')) E.cuentas.push({ id: nid(), nombre: 'Nequi', tipo: 'billetera', inicial: m('nequi') }); if (m('banco')) E.cuentas.push({ id: nid(), nombre: 'Banco', tipo: 'banco', inicial: m('banco') }); });
@@ -1298,6 +1354,7 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => {
   const i = e.target;
   if (i.id === 'v-texto') { filtro.texto = i.value; $('#lista-movs').innerHTML = listaMovs(); }
+  if (i.id === 'frase') pintarFrase();
   if (i.id === 'compra') { compra = L.leerMonto(i.value); $('#compra-barra').value = compra; pintarCompra(); }
   if (i.id === 'compra-barra') { compra = Number(i.value); $('#compra').value = compra ? plata(compra) : ''; pintarCompra(); }
   if (i.dataset.calc) { calc[i.dataset.calc] = 'plata' in i.dataset ? L.leerMonto(i.value) : i.value === '' ? NaN : Number(i.value); calcular(); }
