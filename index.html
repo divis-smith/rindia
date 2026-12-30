@@ -9,6 +9,19 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icono-180.png">
+<meta name="description" content="Sabe cuánto puedes gastar hoy hasta tu próximo pago. Sin cuenta, sin anuncios y con tus datos cifrados en tu equipo.">
+<link rel="canonical" href="https://divis-smith.github.io/rindia/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Rindia">
+<meta property="og:locale" content="es_CO">
+<meta property="og:url" content="https://divis-smith.github.io/rindia/">
+<meta property="og:title" content="Rindia: haz que tu plata rinda cada día">
+<meta property="og:description" content="Sabe cuánto puedes gastar hoy hasta tu próximo pago. Sin cuenta, sin anuncios y con tus datos cifrados en tu equipo.">
+<meta property="og:image" content="https://divis-smith.github.io/rindia/tarjeta.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Rindia. Haz que tu plata rinda cada día. Hoy puedes gastar 38.000 pesos.">
+<meta name="twitter:card" content="summary_large_image">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; img-src data: 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Rindia</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23102a4e'/%3E%3Cpath d='M45 62H62L78 78H61Z' fill='%2345d19b'/%3E%3Cpath d='M27 22H41V78H27ZM41 22H55A18.5 18.5 0 0 1 55 59H41V47H54.5A6.5 6.5 0 0 0 54.5 34H41Z' fill='%23fff'/%3E%3C/svg%3E">
@@ -60,6 +73,7 @@ main{padding:28px clamp(16px,3.4vw,44px) 80px;max-width:1160px;width:100%}
 .dos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr));gap:18px;margin-top:18px;align-items:start}
 .pila{display:grid;gap:18px}
 
+.rapidos{display:flex;align-items:center;gap:10px;margin-bottom:18px;overflow-x:auto;padding:4px;margin-inline:-4px;scrollbar-width:none} .rapidos>*{flex:none} .rapidos>span{font-weight:600;margin-right:4px} .rapidos .b{min-height:44px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .rapidos .b b{margin-left:4px}
 /* Lo que puedes gastar hoy y la quincena. El nivel de cada día es la plata que queda para ese día. */
 section.hoy{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);background:var(--noche);color:#fff;border-radius:var(--r)}
 section.hoy>div{padding:28px 30px;min-width:0}
@@ -340,6 +354,14 @@ const Logica = (() => {
     return r;
   }
 
+  /* Gastos que se repiten (dos veces o más en 45 días) para anotarlos con un toque. Usa el valor más repetido; si empatan, el más nuevo. */
+  function frecuentes(e, hoy, cuantos = 4) {
+    const g = new Map(), desde = sumarDias(hoy, -45);
+    const movs = e.movs.filter(m => m.tipo === 'gasto' && !esPlaneado(m) && m.fecha > desde && m.fecha <= hoy).map((m, i) => [m, i]).sort((a, b) => a[0].fecha < b[0].fecha ? 1 : a[0].fecha > b[0].fecha ? -1 : b[1] - a[1]).map(x => x[0]);
+    for (const m of movs) { const nota = (m.nota || '').trim(), k = `${m.cat}|${nota.toLowerCase()}`; if (!g.has(k)) g.set(k, { clave: k, nota, cat: m.cat, cuenta: m.cuenta, fecha: m.fecha, veces: 0, montos: new Map() }); const x = g.get(k); x.veces++; x.montos.set(m.monto, (x.montos.get(m.monto) || 0) + 1); }
+    return [...g.values()].filter(x => x.veces > 1).sort((a, b) => b.veces - a.veces || (a.fecha < b.fecha ? 1 : -1)).slice(0, cuantos)
+      .map(({ montos, ...x }) => ({ ...x, monto: [...montos].reduce((a, b) => b[1] > a[1] ? b : a)[0] }));
+  }
   const totalMes = (e, mes, tipo) => suma(e.movs.filter(m => m.tipo === tipo && mesDe(m.fecha) === mes), m => m.monto);
   function porCategoria(e, mes, hastaDia = 31) {
     const r = {};
@@ -399,7 +421,7 @@ const Logica = (() => {
     return { ...x, presup: p };
   }
 
-  return { LIQUIDAS, iso, aFecha, sumarDias, diasEntre, mesDe, sumarMes, finDeMes, fechaEnMes, suma, leerMonto, saldos, saldoDeuda, ahorrado, ocurrencias, periodosPagados, pendientes, disponible, quincena, simular, esPlaneado, totalMes, porCategoria, patrimonio, gastoPromedio, salidaDeuda, eaAMensual, cuotaCredito, ahorroFuturo, validar };
+  return { LIQUIDAS, iso, aFecha, sumarDias, diasEntre, mesDe, sumarMes, finDeMes, fechaEnMes, suma, leerMonto, saldos, saldoDeuda, ahorrado, ocurrencias, periodosPagados, pendientes, disponible, quincena, simular, esPlaneado, frecuentes, totalMes, porCategoria, patrimonio, gastoPromedio, salidaDeuda, eaAMensual, cuotaCredito, ahorroFuturo, validar };
 })();
 if (typeof module !== 'undefined') module.exports = Logica;
 
@@ -777,7 +799,8 @@ const VISTAS = {
     const pend = L.pendientes(E, L.sumarDias(hoy(), 31)), av = avisos();
     const fila = (t, n) => n ? `<tr><td>${t}</td><td>${$$(-n)}</td></tr>` : '';
     const q = L.quincena(E, hoy()), tope = Math.ceil(Math.max(d.libre * 1.15, 100000) / 10000) * 10000;
-    return cabeza('Inicio') + `<section class="hoy"><div>${d.libre >= 0
+    const rap = L.frecuentes(E, hoy());
+    return cabeza('Inicio') + (rap.length ? `<section class="rapidos" aria-label="Anotar un gasto de hoy con un toque"><span>Anotar hoy</span>${rap.map(r => `<button class="b" data-a="rapido" data-k="${esc(r.clave)}">${esc(r.nota || nomCat(r.cat))} <b class="num">${plata(r.monto)}</b></button>`).join('')}</section>` : '') + `<section class="hoy"><div>${d.libre >= 0
       ? `<p id="rotulo">Puedes gastar cada día</p><p class="cifra num" id="cifra">${plata(d.porDia)}</p><p class="tenue">${hasta}, ${d.dias === 1 ? (d.ingreso ? 'que es mañana' : 'que es hoy') : `faltan ${d.dias} días`}</p>
         <div class="alcanza"><label for="compra">¿Me alcanza para algo de…?</label><input id="compra" class="plata" data-plata inputmode="numeric" autocomplete="off" placeholder="$0" value="${compra ? plata(compra) : ''}">
         <input type="range" id="compra-barra" aria-label="Valor de la compra" min="0" max="${tope}" step="${tope > 2000000 ? 10000 : 1000}" value="${compra}"><p id="veredicto" role="status"></p>
@@ -1057,7 +1080,7 @@ function ejemplo() {
     pon(f(9), 'gasto', 38000 + v, 'c1', 'a', 'Pasajes'); pon(f(12), 'gasto', 72000 + v * 2, 'c7', 'b', 'Salida'); pon(f(15), 'ingreso', 650000, 'c11', 'c', 'Quincena'); pon(f(17), 'gasto', 140000 + v, 'c0', 'c', 'Mercado');
     pon(f(18), 'gasto', 96000, 'c3', 'c', 'Energía y agua'); if (i % 2) pon(f(21), 'gasto', 85000, 'c8', 'c', 'Ropa'); pon(f(24), 'gasto', 60000, 'c5', 'b', 'Copias y materiales');
   }
-  const q0 = L.sumarDias(h, -8), rec = [[-7, 46000, 'c0', 'Mercado'], [-6, 12000, 'c1', 'Pasajes'], [-5, 185000, 'c7', 'Cumpleaños'], [-4, 9000, 'c1', 'Pasajes'], [-2, 31000, 'c0', 'Almuerzo'], [-1, 14000, 'c1', 'Pasajes']];
+  const q0 = L.sumarDias(h, -8), rec = [[-7, 46000, 'c0', 'Mercado'], [-6, 12000, 'c1', 'Pasajes'], [-5, 185000, 'c7', 'Cumpleaños'], [-4, 12000, 'c1', 'Pasajes'], [-3, 16000, 'c0', 'Almuerzo'], [-2, 16000, 'c0', 'Almuerzo'], [-1, 12000, 'c1', 'Pasajes']];
   for (const [n, m, c, t] of rec) pon(L.sumarDias(h, n), 'gasto', m, c, 'c', t);
   e.fijos = [{ id: 'f0', tipo: 'ingreso', nombre: 'Quincena', monto: 650000, cat: 'c11', cuenta: 'c', desde: L.fechaEnMes(L.sumarMes(L.mesDe(q0), 1), +q0.slice(8)), dia: +q0.slice(8) }, { id: 'f1', tipo: 'ingreso', nombre: 'Quincena', monto: 650000, cat: 'c11', cuenta: 'c', desde: q1, dia: +q1.slice(8) }, { id: 'f2', tipo: 'gasto', nombre: 'Arriendo', monto: 350000, cat: 'c2', cuenta: 'c', desde: desdePago, dia: +desdePago.slice(8) }];
   e.deudas = [{ id: 'd1', sentido: 'debo', nombre: 'Crédito del celular', inicial: 900000, tasa: 1.8, cuota: 110000, desde: L.sumarDias(h, 9), dia: +L.sumarDias(h, 9).slice(8) }, { id: 'd2', sentido: 'me_deben', nombre: 'Un amigo', inicial: 60000, tasa: 0, cuota: 0, desde: '', dia: 1 }];
@@ -1076,6 +1099,7 @@ const ACC = {
   copia: async () => { const t = await Clave.sellar(sobre, llave, JSON.stringify({ ...E, ultimaCopia: hoy() })); descargar(`Rindia ${hoy()}.json`, t, 'application/json', () => { guardar(() => { E.ultimaCopia = hoy(); }); tostada('Copia lista. Guárdala en Drive o en una USB.'); }); },
   dia: d => { diaVisto = d.f; for (const b of document.querySelectorAll('.d')) b.setAttribute('aria-pressed', b.dataset.f === d.f); $('#detalle').innerHTML = detalleDia(L.quincena(E, hoy()), d.f); },
   probar: d => { compra = +d.n; $('#compra').value = plata(compra); $('#compra-barra').value = compra; pintarCompra(); $('#compra-barra').focus({ preventScroll: true }); },
+  rapido: d => { const r = L.frecuentes(E, hoy()).find(x => x.clave === d.k); if (r) guardar(() => { E.movs.push({ id: nid(), tipo: 'gasto', monto: r.monto, nota: r.nota, cuenta: r.cuenta, fecha: hoy(), cat: r.cat }); }, `${r.nota || nomCat(r.cat)}, ${plata(r.monto)}: anotado en ${nomCta(r.cuenta)}.`); },
   comprar: () => formMov({ monto: compra }), 'sin-compra': () => { compra = 0; $('#compra').value = ''; $('#compra-barra').value = 0; pintarCompra(); $('#compra').focus(); },
   bloquear, empezar: () => { puerta = 'crear'; pintar(); scrollTo(0, 0); }, olvide: () => { puerta = 'codigo'; pintar(); }, 'volver-presenta': () => { puerta = 'presenta'; pintar(); scrollTo(0, 0); }, 'volver-abrir': () => { puerta = 'abrir'; pintar(); }, 'cambiar-clave': formClave, 'otro-codigo': formCodigo,
   csv: () => E.movs.length ? descargar(`Movimientos ${hoy()}.csv`, aCSV(), 'text/csv') : tostada('Todavía no hay movimientos.'), carpeta: () => PC.abrirCarpeta(), restaurar: () => $('#archivo').click(),
