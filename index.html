@@ -78,7 +78,7 @@ main{padding:28px clamp(16px,3.4vw,44px) 80px;max-width:1160px;width:100%}
 .dos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr));gap:18px;margin-top:18px;align-items:start}
 .pila{display:grid;gap:18px}
 
-.anota{background:var(--hoja);border-radius:var(--r);padding:16px 18px;margin-bottom:14px} .anota label{font-weight:600;font-size:18px} .anota .par{display:flex;gap:10px;margin:8px 0} .anota .par input{flex:1;min-height:48px;font-size:18px} .anota .par .b{min-height:48px} #frase-ve{color:var(--suave)} #frase-ve b{color:var(--tinta)} #frase-mas{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center} #frase-mas .b{margin-top:8px} #frase-mas .enlace{min-height:44px}
+.anota{background:var(--hoja);border-radius:var(--r);padding:16px 18px;margin-bottom:14px} .anota>label{font-weight:600;font-size:18px} .anota .seg{margin-bottom:14px} .anota .seg label{min-height:44px} .oculto{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap} .anota .par{display:flex;gap:10px;margin:8px 0} .anota .par input{flex:1;min-height:48px;font-size:18px} .anota .par .b{min-height:48px} #frase-ve{color:var(--suave)} #frase-ve b{color:var(--tinta)} #frase-mas{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center} #frase-mas .b{margin-top:8px} #frase-mas .enlace{min-height:44px}
 .va-hoy{margin-top:14px} .va-hoy .barra{background:var(--p-caja);border-radius:4px} .va-hoy .barra i{background:var(--d-queda)} .va-hoy .barra.pasada i{background:var(--d-punto)}
 .rapidos{display:flex;align-items:center;gap:10px;margin-bottom:18px;overflow-x:auto;padding:4px;margin-inline:-4px;scrollbar-width:none} .rapidos>*{flex:none} .rapidos>span{font-weight:600;margin-right:4px} .rapidos .b{min-height:44px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .rapidos .b b{margin-left:4px}
 /* Lo que puedes gastar hoy y la quincena. El nivel de cada día es la plata que queda para ese día. */
@@ -280,6 +280,8 @@ const Logica = (() => {
     return s ? Math.min(Number(s), 999999999999) : 0;
   };
 
+  /* Texto sin tildes, mayúsculas ni signos, para comparar. */
+  const llano = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ ]+/g, ' ').replace(/ +/g, ' ').trim();
   function saldos(e) {
     const r = {};
     for (const c of e.cuentas) r[c.id] = c.inicial;
@@ -301,13 +303,19 @@ const Logica = (() => {
     if (!item.desde) return r;
     let mes = mesDe(item.desde);
     for (let i = 0; i < 600; i++, mes = sumarMes(mes, 1)) {
-      const fecha = fechaEnMes(mes, item.dia);
-      if (fecha > hasta) break;
-      if (fecha >= item.desde && !pagados.has(mes)) r.push({ fecha, periodo: mes });
+      if (`${mes}-01` > hasta) break;
+      // Con dos pagos al mes, el primero del mes usa el periodo de siempre (2027-01) y el segundo agrega -2.
+      (item.dia2 ? [item.dia, item.dia2].sort((a, b) => a - b) : [item.dia]).forEach((d, k) => {
+        const fecha = fechaEnMes(mes, d), periodo = k ? `${mes}-2` : mes;
+        if (fecha >= item.desde && fecha <= hasta && !pagados.has(periodo)) r.push({ fecha, periodo });
+      });
     }
     return r;
   }
   const periodosPagados = (e, campo, id) => new Set(e.movs.filter(m => m[campo] === id && m.periodo).map(m => m.periodo));
+
+  /* Interés de una cuota: el mensual, o la mitad si se paga cada quincena. */
+  const tasaCuota = d => (d.tasa || 0) / (d.dia2 ? 2 : 1);
 
   function pendientes(e, hasta) {
     const r = [];
@@ -320,7 +328,7 @@ const Logica = (() => {
       let queda = saldoDeuda(e, d);
       for (const o of ocurrencias(d, periodosPagados(e, 'deudaId', d.id), hasta)) {
         if (queda <= 0) break;
-        const interes = Math.round(queda * (d.tasa || 0) / 100);
+        const interes = Math.round(queda * tasaCuota(d) / 100);
         const monto = Math.min(d.cuota, queda + interes);
         r.push({ ...o, clase: 'deuda', id: d.id, nombre: d.nombre, monto, tipo: 'gasto' });
         queda = queda + interes - monto;
@@ -411,13 +419,24 @@ const Logica = (() => {
     return r;
   }
 
-  /* Gastos que se repiten (dos veces o más en 45 días) para anotarlos con un toque. Usa el valor más repetido; si empatan, el más nuevo. */
+  /* Gastos que se repiten (dos días distintos o más en 45 días) para anotarlos con un toque. Usa el valor más repetido; si empatan, el más nuevo. */
+  /* Lo que se paga una vez al mes no es un gasto de todos los días. */
+  const esMensual = m => ['c2', 'c9'].includes(m.cat) || /\b(arriendo|alquiler|administracion|internet|luz|energia|semestre|matricula)\b/.test(llano(m.nota || ''));
+  const mismo = (a, b) => a.tipo === b.tipo && llano(a.nota || '') === llano(b.nota || '') && (a.tipo === 'transferencia' ? a.cuenta === b.cuenta && a.destino === b.destino : a.nota || b.nota ? true : a.cat === b.cat);
+  /* Movimientos iguales a `m` que ya están: el mismo valor el mismo día, o cualquiera del mismo mes si es algo mensual. */
+  const yaAnotado = (e, m) => e.movs.filter(x => x.id !== m.id && mismo(x, m) && (m.tipo === 'gasto' && esMensual(m) ? mesDe(x.fecha) === mesDe(m.fecha) : x.fecha === m.fecha && x.monto === m.monto));
+  /* Grupos que parecen anotados de más: 3 o más iguales en un día, o 2 si es algo mensual. No toca pagos de fijos ni cuotas. */
+  function repetidos(e, hoy) {
+    const g = new Map(), desde = sumarDias(hoy, -45);
+    for (const m of e.movs) if (!esPlaneado(m) && m.fecha > desde) { const k = JSON.stringify([m.tipo, llano(m.nota || ''), m.nota ? '' : m.cat, m.cuenta, m.destino, m.monto, m.fecha]); g.set(k, [...(g.get(k) || []), m]); }
+    return [...g.values()].filter(l => l.length >= (l[0].tipo === 'gasto' && esMensual(l[0]) ? 2 : 3));
+  }
   function frecuentes(e, hoy, cuantos = 4) {
     const g = new Map(), desde = sumarDias(hoy, -45);
-    const movs = e.movs.filter(m => m.tipo === 'gasto' && !esPlaneado(m) && m.fecha > desde && m.fecha <= hoy).map((m, i) => [m, i]).sort((a, b) => a[0].fecha < b[0].fecha ? 1 : a[0].fecha > b[0].fecha ? -1 : b[1] - a[1]).map(x => x[0]);
-    for (const m of movs) { const nota = (m.nota || '').trim(), k = `${m.cat}|${nota.toLowerCase()}`; if (!g.has(k)) g.set(k, { clave: k, nota, cat: m.cat, cuenta: m.cuenta, fecha: m.fecha, veces: 0, montos: new Map() }); const x = g.get(k); x.veces++; x.montos.set(m.monto, (x.montos.get(m.monto) || 0) + 1); }
-    return [...g.values()].filter(x => x.veces > 1).sort((a, b) => b.veces - a.veces || (a.fecha < b.fecha ? 1 : -1)).slice(0, cuantos)
-      .map(({ montos, ...x }) => ({ ...x, monto: [...montos].reduce((a, b) => b[1] > a[1] ? b : a)[0] }));
+    const movs = e.movs.filter(m => m.tipo === 'gasto' && !esPlaneado(m) && !esMensual(m) && m.fecha > desde && m.fecha <= hoy).map((m, i) => [m, i]).sort((a, b) => a[0].fecha < b[0].fecha ? 1 : a[0].fecha > b[0].fecha ? -1 : b[1] - a[1]).map(x => x[0]);
+    for (const m of movs) { const nota = (m.nota || '').trim(), k = `${m.cat}|${nota.toLowerCase()}`; if (!g.has(k)) g.set(k, { clave: k, nota, cat: m.cat, cuenta: m.cuenta, fecha: m.fecha, veces: 0, dias: new Set(), montos: new Map() }); const x = g.get(k); x.veces++; x.dias.add(m.fecha); x.montos.set(m.monto, (x.montos.get(m.monto) || 0) + 1); }
+    return [...g.values()].filter(x => x.dias.size > 1).sort((a, b) => b.veces - a.veces || (a.fecha < b.fecha ? 1 : -1)).slice(0, cuantos)
+      .map(({ montos, dias, ...x }) => ({ ...x, monto: [...montos].reduce((a, b) => b[1] > a[1] ? b : a)[0] }));
   }
   const totalMes = (e, mes, tipo) => suma(e.movs.filter(m => m.tipo === tipo && mesDe(m.fecha) === mes), m => m.monto);
   function porCategoria(e, mes, hastaDia = 31) {
@@ -471,7 +490,7 @@ const Logica = (() => {
     if (!x.movs.every(m => m.id && F.test(m.fecha) && num(m.monto) && ['gasto', 'ingreso', 'transferencia'].includes(m.tipo) && cu.has(m.cuenta)
       && (m.tipo === 'transferencia' ? cu.has(m.destino) : ca.has(m.cat)))) mal(dañada);
     if (!x.fijos.every(f => f.id && F.test(f.desde) && num(f.monto) && num(f.dia) && cu.has(f.cuenta) && ca.has(f.cat))) mal(dañada);
-    if (!x.deudas.every(d => d.id && num(d.inicial) && (!d.desde || F.test(d.desde)))) mal(dañada);
+    if (!x.deudas.every(d => d.id && num(d.inicial) && (!d.desde || F.test(d.desde)) && (!d.dia2 || num(d.dia2)))) mal(dañada);
     if (!x.metas.every(m => m.id && num(m.objetivo) && Array.isArray(m.aportes) && m.aportes.every(a => num(a.monto)) && (!m.fecha || F.test(m.fecha)))) mal(dañada);
     const p = {};
     for (const [k, v] of Object.entries(x.presup || {})) if (ca.has(k) && num(v)) p[k] = v;
@@ -489,10 +508,10 @@ const Logica = (() => {
     r.movs = l('movs').map(m => { si(m && id(m.id) && F.test(m.fecha) && pos(m.monto) && ['gasto', 'ingreso'].includes(m.tipo) && id(m.cuenta));
       const s = { id: m.id, tipo: m.tipo, monto: m.monto, nota: txt(m.nota), cat: txt(m.cat), cuenta: m.cuenta, fecha: m.fecha };
       if (id(m.deudaId)) { s.deudaId = m.deudaId; s.interes = m.interes || 0; si(Number.isFinite(s.interes) && s.interes >= 0 && s.interes <= m.monto); } else if (id(m.fijoId)) s.fijoId = m.fijoId;
-      if ((s.deudaId || s.fijoId) && m.periodo) { si(/^\d{4}-(0[1-9]|1[0-2])$/.test(m.periodo)); s.periodo = m.periodo; }
+      if ((s.deudaId || s.fijoId) && m.periodo) { si(/^\d{4}-(0[1-9]|1[0-2])(-2)?$/.test(m.periodo)); s.periodo = m.periodo; }
       return s; });
-    r.deudas = l('deudas').map(d => { si(d && id(d.id) && d.nombre && Number.isFinite(d.saldo) && d.saldo >= 0 && tasa(d.tasa ?? 0) && (!d.cuota || pos(d.cuota) && F.test(d.desde) && dia(d.dia)));
-      return { id: d.id, nombre: txt(d.nombre), saldo: d.saldo, tasa: d.tasa ?? 0, cuota: d.cuota || 0, desde: d.cuota ? d.desde : '', dia: d.dia || 1 }; });
+    r.deudas = l('deudas').map(d => { si(d && id(d.id) && d.nombre && Number.isFinite(d.saldo) && d.saldo >= 0 && tasa(d.tasa ?? 0) && (!d.cuota || pos(d.cuota) && F.test(d.desde) && dia(d.dia)) && (!d.dia2 || dia(d.dia2) && d.dia2 !== d.dia));
+      return { id: d.id, nombre: txt(d.nombre), saldo: d.saldo, tasa: d.tasa ?? 0, cuota: d.cuota || 0, desde: d.cuota ? d.desde : '', dia: d.dia || 1, dia2: d.dia2 || 0 }; });
     r.fijos = l('fijos').map(f => { si(f && id(f.id) && f.nombre && pos(f.monto) && ['gasto', 'ingreso'].includes(f.tipo) && F.test(f.desde) && dia(f.dia) && id(f.cuenta)); return { id: f.id, tipo: f.tipo, nombre: txt(f.nombre), monto: f.monto, cat: txt(f.cat), cuenta: f.cuenta, desde: f.desde, dia: f.dia }; });
     return r;
   }
@@ -509,7 +528,7 @@ const Logica = (() => {
     }
     for (const d of n.deudas) {
       const o = e.deudas.find(x => x.id === d.id);
-      if (o && saldoDeuda(e, o) === d.saldo && ['nombre', 'tasa', 'cuota', 'desde', 'dia'].every(k => o[k] === d[k])) r.ya++; else r.deudas.push({ ...d, nueva: !o, antes: o ? saldoDeuda(e, o) : 0 });
+      if (o && saldoDeuda(e, o) === d.saldo && ['nombre', 'tasa', 'cuota', 'desde', 'dia', 'dia2'].every(k => (o[k] || 0) === (d[k] || 0))) r.ya++; else r.deudas.push({ ...d, nueva: !o, antes: o ? saldoDeuda(e, o) : 0 });
     }
     for (const f of n.fijos) { const o = e.fijos.find(x => x.id === f.id); if (o && ['nombre', 'monto', 'tipo', 'desde', 'dia'].every(k => o[k] === f[k])) r.ya++; else r.fijos.push({ ...f, nuevo: !o }); }
     r.cuentas = cuentas; r.sinCuenta = [...new Set([...r.movs, ...r.fijos].map(m => m.cuenta))].filter(c => !cuentas[c]).map(c => ({ id: c, nombre: n.cuentas.find(x => x.id === c)?.nombre || c }));
@@ -530,12 +549,27 @@ const Logica = (() => {
   }
 
   /* Entiende «almuerzo 12 mil nequi» o «ayer pasaje 3.500»: monto, en qué, cuenta, categoría y fecha. Devuelve null si no hay un monto claro. */
-  const llano = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ ]+/g, ' ').replace(/ +/g, ' ').trim();
   const PISTAS = [['c2', /arriendo|alquiler/], ['c9', /deuda|prestamo/], ['c4', /recarga|datos|internet|minutos|celular/], ['c3', /\bluz\b|energia|agua|\bgas\b|recibo|netflix|spotify|suscripcion/], ['c1', /pasaje|\bbus|taxi|\buber|didi|gasolina|moto|parqueadero|peaje|transporte/],
     ['c5', /copia|fotocopia|universidad|semestre|matricula|libro|cuaderno|impresion/], ['c6', /medic|droga|farmacia|doctor|cita|pastilla|odontolog/], ['c8', /ropa|zapato|tenis|camis|pantalon|gorra|media/], ['c7', /cine|cerveza|salida|fiesta|juego|regalo|trago|discoteca|paseo/],
     ['c0', /almuerzo|desayuno|comida|mercado|empanada|pan\b|cafe|tinto|gaseosa|jugo|helado|pizza|hamburguesa|perro|pollo|carne|fruta|arepa|tienda|dulce|snack|merienda|cena|domicilio|agua/]];
+  const PISTAS_INGRESO = [['c11', /sueldo|salario|nomina|quincena|prima/], ['c13', /deuda|me debia|prestamo|devolvi/], ['c12', /trabajo|turno|venta|vendi|arreglo|clase|extra/]];
   const PISTAS_ENTRA = /^(me pagaron|me pago|me dieron|me llego|me consignaron|recibi|entro|entraron|vendi|gane)\b/;
-  function leerGasto(e, texto, hoy, cuentaUsual) {
+  /* «pasé 100 mil de nu a nequi», «saqué 50 mil de nequi»: plata entre las cuentas propias. Si el destino no es una cuenta suya, es un gasto. */
+  function leerTraspaso(e, texto, cuentaUsual) {
+    const t = ` ${llano(texto)} `, saca = /^ (saque|retire|sacar|retirar) /.test(t);
+    if (!saca && !/^ (pase|pasar|paso|transferi|transferir|movi|mover|mande|mandar|envie|enviar|consigne|consignar|meti|recargue) /.test(t)) return null;
+    let origen = '', destino = '', resto = t; const largas = [...e.cuentas].sort((a, b) => llano(b.nombre).length - llano(a.nombre).length);
+    for (const c of largas) for (const n of new Set([llano(c.nombre), llano(c.nombre).replace(/^(mi |la )?(cuenta|banco|tarjeta)( de)? /, '')])) {
+      const x = n && resto.match(new RegExp(`( de| del| desde| con| por| a| al| para| en)?( la| el| mi)?( cuenta)?( de)? ${n} `)); if (!x) continue;
+      if (/^ (a|al|para|en)$/.test(x[1] || '')) destino ||= c.id; else if (x[1]) origen ||= c.id; else continue;
+      resto = resto.replace(x[0], ' | '); break;
+    }
+    if (saca && origen && !destino) destino = e.cuentas.find(c => c.tipo === 'efectivo')?.id;
+    if (destino && !origen) origen = cuentaUsual !== destino ? cuentaUsual : e.cuentas.find(c => c.id !== destino)?.id;
+    return origen && destino && origen !== destino ? { cuenta: origen, destino } : null;
+  }
+  /* `modo` es lo que la persona eligió: gasto, ingreso o traspaso. En gasto también se reconocen «me pagaron…» y «pasé…». */
+  function leerGasto(e, texto, hoy, cuentaUsual, modo = 'gasto') {
     let t = ' ' + String(texto).trim().replace(/\s+/g, ' ') + ' ', fecha = hoy;
     t = t.replace(/ (hoy|ayer|anteayer|antier)(?= )/i, (_, d) => { if (!/hoy/i.test(d)) fecha = sumarDias(hoy, /^ayer$/i.test(d) ? -1 : -2); return ''; });
     const nums = [...t.matchAll(/\$? ?(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,2})?)( ?(?:mil|k|lucas|barras|millon(?:es)?|palos?)(?= )|(?= ))( ?pesos)?/gi)].map(m => {
@@ -545,25 +579,29 @@ const Logica = (() => {
     const m = nums.reduce((a, x) => !a || x.claro > a.claro || x.claro === a.claro && x.n > a.n ? x : a, null);
     if (!m || m.n < 50 || m.n > 999999999) return null;
     t = t.slice(0, m.i) + ' ' + t.slice(m.i + m.trozo.length);
+    const paso = modo === 'ingreso' ? null : leerTraspaso(e, modo === 'traspaso' && !/^ ?(saqu|retir|pas|transf|mov|mand|envi|consign|met|recar)/i.test(t) ? `pase ${t}` : t, cuentaUsual);
+    if (modo === 'traspaso' && !paso) return { sinCuentas: true };
+    if (paso) return { tipo: 'transferencia', monto: m.n, nota: '', ...paso, fecha };
     let cuenta = '';
     for (const c of [...e.cuentas].sort((a, b) => b.nombre.length - a.nombre.length)) { // «con nequi», «de la cuenta nu»
       const todo = llano(c.nombre), corto = todo.replace(/^(mi |la )?(cuenta|banco|tarjeta)( de)? /, ''), w = t.split(' ');
       for (const n of [todo, corto]) { const k = n.split(' '), i = w.findIndex((_, j) => k.every((x, q) => llano(w[j + q] || '') === x)); if (n && i > 0) { let a = i; while (a > 1 && /^(con|por|de|desde|en|la|mi|cuenta|a|al)$/i.test(w[a - 1])) a--; w.splice(a, i - a + k.length); t = w.join(' '); cuenta = c.id; break; } }
       if (cuenta) break;
     }
-    const tipo = PISTAS_ENTRA.test(llano(t)) ? 'ingreso' : 'gasto';
+    const tipo = modo === 'ingreso' || PISTAS_ENTRA.test(llano(t)) ? 'ingreso' : 'gasto';
     let nota = t.replace(/\s+/g, ' ').trim(); if (tipo === 'gasto') nota = nota.replace(/^(gast[eé]|pagu[eé]|compr[eé])( |$)/i, '');
     nota = nota.replace(/^(en|de|por|un|una|el|la|para)( |$)/i, '').replace(/ (en|de|por|a|con|para)$/i, '').replace(/^[,.;:\- ]+|[,.;:\- ]+$/g, '').slice(0, 80); nota = nota && nota[0].toUpperCase() + nota.slice(1);
     const k = llano(nota), igual = k && [...e.movs].reverse().find(x => x.tipo === tipo && !esPlaneado(x) && llano(x.nota || '') === k), hay = id => e.cats.some(c => c.id === id && c.tipo === tipo);
-    const cat = igual && hay(igual.cat) ? igual.cat : tipo === 'gasto' ? [PISTAS.find(([id, r]) => r.test(k) && hay(id))?.[0], 'c10'].find(hay) || e.cats.find(c => c.tipo === 'gasto')?.id : ['c14'].find(hay) || e.cats.find(c => c.tipo === 'ingreso')?.id;
+    const cat = igual && hay(igual.cat) ? igual.cat : tipo === 'gasto' ? [PISTAS.find(([id, r]) => r.test(k) && hay(id))?.[0], 'c10'].find(hay) || e.cats.find(c => c.tipo === 'gasto')?.id : [PISTAS_INGRESO.find(([id, r]) => r.test(k) && hay(id))?.[0], 'c14'].find(hay) || e.cats.find(c => c.tipo === 'ingreso')?.id;
     if (!cat) return null;
     // Si se parece a un pago que ya está anotado como fijo o cuota, se avisa para no contarlo dos veces.
     const palabras = k.split(' ').filter(x => x.length > 3 && !/^(pago|pague|cuota|para|cuenta|pagaron|dieron|llego)$/.test(x));
-    const planeado = palabras.length ? pendientes(e, sumarDias(hoy, 20)).find(p => { const n = llano(p.nombre).split(' '); return palabras.some(x => n.includes(x)); }) : undefined;
+    const sueldo = p => tipo === 'ingreso' && cat === 'c11' && e.fijos.some(f => f.id === p.id && f.cat === 'c11');
+    const planeado = palabras.length ? pendientes(e, sumarDias(hoy, 20)).filter(p => p.tipo === tipo).find(p => { const n = llano(p.nombre).split(' '); return sueldo(p) || palabras.some(x => n.includes(x)); }) : undefined;
     return { tipo, monto: m.n, nota, cat, cuenta: cuenta || igual?.cuenta || cuentaUsual, fecha, planeado };
   }
 
-  return { leerGasto, validarNovedades, novedades, sumarNovedades, LIQUIDAS, iso, aFecha, sumarDias, diasEntre, mesDe, sumarMes, finDeMes, fechaEnMes, suma, leerMonto, saldos, saldoDeuda, ahorrado, ocurrencias, periodosPagados, pendientes, disponible, guardarParaOtroMes, diasDelMes, cierre, simular, esPlaneado, frecuentes, totalMes, porCategoria, patrimonio, gastoPromedio, salidaDeuda, eaAMensual, cuotaCredito, ahorroFuturo, validar };
+  return { yaAnotado, repetidos, leerGasto, tasaCuota, validarNovedades, novedades, sumarNovedades, LIQUIDAS, iso, aFecha, sumarDias, diasEntre, mesDe, sumarMes, finDeMes, fechaEnMes, suma, leerMonto, saldos, saldoDeuda, ahorrado, ocurrencias, periodosPagados, pendientes, disponible, guardarParaOtroMes, diasDelMes, cierre, simular, esPlaneado, frecuentes, totalMes, porCategoria, patrimonio, gastoPromedio, salidaDeuda, eaAMensual, cuotaCredito, ahorroFuturo, validar };
 })();
 if (typeof module !== 'undefined') module.exports = Logica;
 
@@ -711,7 +749,12 @@ function formMov(m) {
   if (m?.deudaId && m.id) return formAbono(de('deudas', m.deudaId), m);
   const v = { tipo: 'gasto', monto: 0, cat: 'c0', cuenta: cuentaUsual(), fecha: hoy(), nota: '', ...m };
   if (!de('cats', v.cat)) v.cat = opCats(v.tipo)[0]?.[0];
-  let catTocada = !!m?.cat;
+  let catTocada = !!m?.cat, avisado = '';
+  const repetido = v => { // avisa una vez; si vuelve a guardar lo mismo, es a propósito
+    if (v.id || v.fijoId) return '';
+    const ya = avisoRepetido(v.tipo === 'transferencia' ? v : { ...v, destino: undefined }); if (!ya || ya === avisado) return '';
+    avisado = ya; return `${ya} Si es otro, toca Guardar de nuevo.`;
+  };
   formulario({
     titulo: m?.id ? 'Editar movimiento' : m?.titulo || 'Registrar movimiento', v,
     campos: v => [
@@ -731,7 +774,7 @@ function formMov(m) {
         if (igual?.cat) { v.cat = igual.cat; const s = $('select[name=cat]', dlg); if (s) s.value = igual.cat; }
       }
     },
-    revisar: v => !v.monto ? 'Escribe cuánto fue.' : fechaMala(v.fecha) ? 'Elige la fecha.' : v.tipo === 'transferencia' && (!v.destino || v.destino === v.cuenta) ? 'Elige dos cuentas distintas. Puedes crear otra en «Cuentas».' : '',
+    revisar: v => !v.monto ? 'Escribe cuánto fue.' : fechaMala(v.fecha) ? 'Elige la fecha.' : v.tipo === 'transferencia' && (!v.destino || v.destino === v.cuenta) ? 'Elige dos cuentas distintas. Puedes crear otra en «Cuentas».' : repetido(v),
     guardar: v => guardar(() => {
       const r = { id: v.id || nid(), tipo: v.tipo, monto: v.monto, nota: v.nota, cuenta: v.cuenta, fecha: v.fecha };
       if (v.tipo === 'transferencia') r.destino = v.destino; else { r.cat = v.cat; if (v.fijoId) { r.fijoId = v.fijoId; r.periodo = v.periodo; } }
@@ -783,22 +826,27 @@ function formFijo(f, tipo = 'gasto', base) {
 }
 function formDeuda(d) {
   const saldo = d ? L.saldoDeuda(E, d) : 0, prox = d?.desde ? proxima(d, 'deudaId')?.fecha ?? d.desde : hoy();
+  const otro = f => +f.slice(8) <= 15 ? +f.slice(8) + (f.slice(8) === '01' ? 14 : 15) : +f.slice(8) - 15; // el otro día de la quincena
+  const otroDia = d?.dia2 ? (L.fechaEnMes(L.mesDe(prox), d.dia2) === prox ? d.dia : d.dia2) : otro(prox); let otroTocado = !!d?.dia2;
   formulario({
-    titulo: d ? 'Editar deuda' : 'Nueva deuda', v: { sentido: 'debo', nombre: '', tasa: 0, cuota: 0, ...d, saldo, fecha: prox },
+    titulo: d ? 'Editar deuda' : 'Nueva deuda', v: { sentido: 'debo', nombre: '', tasa: 0, cuota: 0, ...d, saldo, fecha: prox, cada: d?.dia2 ? 'quincena' : 'mes', dia2: otroDia },
     campos: v => [
       { n: 'sentido', t: 'seg', l: 'Quién debe', op: [['debo', 'Yo debo'], ['me_deben', 'Me deben']], redibuja: 1 },
       { n: 'nombre', t: 'text', l: v.sentido === 'debo' ? 'A quién o qué es' : 'Quién te debe', foco: 1 },
       { n: 'saldo', t: 'plata', l: 'Cuánto falta hoy' },
       ...(v.sentido === 'debo' ? [
         { n: 'tasa', t: 'number', l: 'Interés mensual (%)', ayuda: 'Deja 0 si no cobra. Si solo tienes la tasa anual, conviértela en «Calculadoras».' },
-        { n: 'cuota', t: 'plata', l: 'Cuota de cada mes (opcional)', redibuja: 1, ayuda: 'Se descuenta sola de lo que puedes gastar; no la repitas en «Ingresos y gastos fijos».' },
-        { n: 'fecha', t: 'date', l: 'Fecha de la próxima cuota' }] : []),
+        { n: 'cada', t: 'seg', l: 'Cada cuánto pagas', op: [['mes', 'Cada mes'], ['quincena', 'Cada quincena']], redibuja: 1 },
+        { n: 'cuota', t: 'plata', l: `Cuota de cada ${v.cada} (opcional)`, ayuda: 'Se descuenta sola de lo que puedes gastar; no la repitas en «Ingresos y gastos fijos».' },
+        { n: 'fecha', t: 'date', l: 'Fecha de la próxima cuota' },
+        ...(v.cada === 'quincena' ? [{ n: 'dia2', t: 'number', l: 'Qué día pagas la otra del mes' }] : [])] : []),
       { t: 'texto', l: 'Anotar la deuda no cambia el saldo de tus cuentas. Para eso registra el ingreso o el gasto.' },
     ],
-    revisar: v => !v.nombre ? 'Escribe el nombre.' : !v.saldo && !d ? 'Escribe cuánto falta por pagar.' : v.sentido === 'debo' && v.cuota && fechaMala(v.fecha) ? 'Elige la fecha de la próxima cuota.' : !(v.tasa >= 0 && v.tasa <= 100) ? 'La tasa mensual debe estar entre 0 y 100.' : '',
+    alCambiar(v, n) { if (n === 'dia2') otroTocado = true; if (n === 'fecha' && !otroTocado && !fechaMala(v.fecha)) { v.dia2 = otro(v.fecha); const i = $('#f-dia2'); if (i) i.value = v.dia2; } },
+    revisar: v => !v.nombre ? 'Escribe el nombre.' : !v.saldo && !d ? 'Escribe cuánto falta por pagar.' : v.sentido === 'debo' && v.cuota && fechaMala(v.fecha) ? 'Elige la fecha de la próxima cuota.' : v.sentido === 'debo' && v.cuota && v.cada === 'quincena' && !(Number.isInteger(v.dia2) && v.dia2 >= 1 && v.dia2 <= 31) ? 'Escribe un día entre 1 y 31 para la otra cuota.' : v.sentido === 'debo' && v.cuota && v.cada === 'quincena' && v.dia2 === +v.fecha.slice(8) ? 'Las dos cuotas del mes no pueden ser el mismo día.' : !(v.tasa >= 0 && v.tasa <= 100) ? 'La tasa mensual debe estar entre 0 y 100.' : '',
     guardar: v => guardar(() => {
-      const debo = v.sentido === 'debo', igual = d?.desde && v.fecha === prox;
-      const r = { id: d?.id || nid(), sentido: v.sentido, nombre: v.nombre, inicial: (d?.inicial ?? 0) + v.saldo - saldo, tasa: debo ? v.tasa : 0, cuota: debo ? v.cuota : 0, desde: debo && v.cuota ? (igual ? d.desde : v.fecha) : '', dia: igual ? d.dia : +v.fecha.slice(8) };
+      const debo = v.sentido === 'debo', dia2 = debo && v.cuota && v.cada === 'quincena' ? v.dia2 : 0, igual = d?.desde && v.fecha === prox && dia2 === (d.dia2 ? otroDia : 0);
+      const r = { id: d?.id || nid(), sentido: v.sentido, nombre: v.nombre, inicial: (d?.inicial ?? 0) + v.saldo - saldo, tasa: debo ? v.tasa : 0, cuota: debo ? v.cuota : 0, desde: debo && v.cuota ? (igual ? d.desde : v.fecha) : '', dia: igual ? d.dia : +v.fecha.slice(8), dia2: igual ? d.dia2 || 0 : dia2 };
       if (d) E.deudas[E.deudas.findIndex(x => x.id === d.id)] = r; else E.deudas.push(r);
     }, 'Deuda guardada.'),
     borrar: d && (() => guardar(() => {
@@ -808,7 +856,7 @@ function formDeuda(d) {
   });
 }
 function formAbono(d, m) {
-  const debo = d.sentido === 'debo', saldo = L.saldoDeuda(E, d) + (m ? m.monto - (m.interes || 0) : 0), int = Math.round(saldo * (d.tasa || 0) / 100);
+  const debo = d.sentido === 'debo', saldo = L.saldoDeuda(E, d) + (m ? m.monto - (m.interes || 0) : 0), int = Math.round(saldo * L.tasaCuota(d) / 100);
   const prox = m ? null : proxima(d, 'deudaId'), cuenta = prox && prox.fecha <= L.finDeMes(L.sumarMes(L.mesDe(hoy()), 1)) ? prox : null;
   formulario({
     titulo: debo ? `Pago a ${d.nombre}` : `${d.nombre} me pagó`,
@@ -902,14 +950,28 @@ function detalleDia(f) {
     : x.cuando === 'hoy' ? (x.gasto ? `Hoy llevas ${$$(x.gasto)}. Ya está descontado.` : 'Hoy no has anotado gastos.') + (diaVisto ? '' : ' Toca otro día para ver qué pasó o qué viene.') : x.cuando === 'pago' ? '' : !l.length ? 'No hay pagos para este día.' : x.cuando === 'futuro' ? 'Ya está descontado de lo que puedes gastar.' : L.mesDe(f) === L.mesDe(hoy()) ? 'Sale del pago que llega antes.' : `Es de ${conAnio(L.mesDe(f))}: no está descontado de lo que puedes gastar en ${elMes(hoy())}.`;
   return `<h3>${esc(titulo)}</h3>${frase ? `<p>${frase}</p>` : ''}${l.length ? `<ul>${l.slice(0, 5).map(([a, b, c]) => `<li><span>${esc(a)} <small>${b}</small></span>${$$(c)}</li>`).join('')}</ul>${l.length > 5 ? `<p>Y ${plural(l.length - 5, 'más', 'más')}.</p>` : ''}` : ''}`;
 }
+/* «Ya anotaste Arriendo este mes». Vacío si no hay nada igual. */
+function avisoRepetido(m) {
+  const ya = L.yaAnotado(E, m); if (!ya.length) return '';
+  const u = ya.at(-1), veces = ya.length > 1 ? ` ${ya.length} veces` : '', que = m.destino ? `pasar ${plata(m.monto)} de ${nomCta(m.cuenta)} a ${nomCta(m.destino)}` : `${m.nota || nomCat(m.cat)} por ${plata(u.monto)}`;
+  return `Ya anotaste ${que}${veces}${u.fecha === hoy() ? ' hoy' : `, ${cuando(u.fecha)}`}.`;
+}
 /* Anotar escribiendo una frase: mientras se escribe se muestra lo que se va a guardar. */
-const EJEMPLO_FRASE = 'Escribe en qué y cuánto. Por ejemplo: pasaje 3.500 efectivo.';
+const MODOS = {
+  gasto: ['Gasté', '¿En qué gastaste?', 'almuerzo 12.000', 'Escribe en qué y cuánto. Por ejemplo: pasaje 3.500 efectivo.'],
+  ingreso: ['Me llegó', '¿Qué te llegó?', 'venta 50.000', 'Escribe qué fue y cuánto. Por ejemplo: turno extra 60 mil nequi.'],
+  traspaso: ['Pasé plata', '¿De qué cuenta a cuál?', '100.000 de nequi a efectivo', ''],
+};
+let modoFrase = 'gasto';
+const ejemploPaso = () => E.cuentas.length < 2 ? 'Para pasar plata necesitas dos cuentas. Crea la otra en «Cuentas».' : `Escribe cuánto, de dónde y a dónde. Por ejemplo: 100 mil de ${E.cuentas[0].nombre} a ${E.cuentas[1].nombre}.`;
+const leerFrase = () => L.leerGasto(E, $('#frase').value, hoy(), cuentaUsual(), modoFrase);
+function ponerModo(m) { modoFrase = m; $('#frase-titulo').textContent = MODOS[m][1]; $('#frase').placeholder = MODOS[m][2]; pintarFrase(); $('#frase').focus(); }
 function pintarFrase() {
   const i = $('#frase'); if (!i) return;
-  const t = i.value.trim(), r = t && L.leerGasto(E, t, hoy(), cuentaUsual()), n = $('#frase-ve'), p = r?.planeado;
-  n.innerHTML = !t ? EJEMPLO_FRASE : !r ? 'Falta cuánto fue. Por ejemplo: 12.000 o 12 mil.' : p ? `<b>«${esc(p.nombre)}» ya está en tus pagos.</b> Márcalo ahí para no contarlo dos veces.`
-    : `<b>${r.tipo === 'ingreso' ? 'Entran' : 'Salen'} ${$$(r.monto)}</b> ${r.tipo === 'ingreso' ? 'a' : 'de'} ${esc(nomCta(r.cuenta))}${r.nota ? `. ${esc(r.nota)}` : ''}, en ${esc(nomCat(r.cat))}${r.fecha === hoy() ? '' : `, ${cuando(r.fecha)}`}.`;
-  $('#frase-mas').innerHTML = !r ? '' : p ? `<button type="button" class="b" data-a="pagar" data-clase="${p.clase}" data-id="${esc(p.id)}" data-per="${p.periodo}">${p.tipo === 'ingreso' ? 'Ya llegó' : 'Ya pagué'}</button><button type="submit" class="enlace">Es otra cosa, anotarla</button>` : '<button type="button" class="enlace" data-a="frase-cambia">Cambiar algo</button>';
+  const t = i.value.trim(), leido = t && leerFrase(), r = leido?.sinCuentas ? null : leido, n = $('#frase-ve'), p = r?.planeado, ya = r && !p ? avisoRepetido(r) : '';
+  n.innerHTML = !t ? esc(modoFrase === 'traspaso' ? ejemploPaso() : MODOS[modoFrase][3]) : leido?.sinCuentas ? esc(ejemploPaso()) : !r ? 'Falta cuánto fue. Por ejemplo: 12.000 o 12 mil.' : p ? `<b>«${esc(p.nombre)}» ya está en ${p.tipo === 'ingreso' ? 'los ingresos que esperas' : 'tus pagos'}.</b> Márcalo ahí para no contarlo dos veces.` : ya ? `<b>${esc(ya)}</b> ¿Es otro?`
+    : r.tipo === 'transferencia' ? `<b>Pasan ${$$(r.monto)}</b> de ${esc(nomCta(r.cuenta))} a ${esc(nomCta(r.destino))}${r.fecha === hoy() ? '' : `, ${cuando(r.fecha)}`}. No cuenta como gasto.` : `<b>${r.tipo === 'ingreso' ? 'Entran' : 'Salen'} ${$$(r.monto)}</b> ${r.tipo === 'ingreso' ? 'a' : 'de'} ${esc(nomCta(r.cuenta))}${r.nota ? `. ${esc(r.nota)}` : ''}, en ${esc(nomCat(r.cat))}${r.fecha === hoy() ? '' : `, ${cuando(r.fecha)}`}.`;
+  $('#frase-mas').innerHTML = !r ? '' : p ? `<button type="button" class="b" data-a="pagar" data-clase="${p.clase}" data-id="${esc(p.id)}" data-per="${p.periodo}">${p.tipo === 'ingreso' ? 'Ya llegó' : 'Ya pagué'}</button><button type="submit" class="enlace">Es otra cosa, anotarla</button>` : ya ? '<button type="submit" class="enlace">Sí, anotarlo otra vez</button>' : '<button type="button" class="enlace" data-a="frase-cambia">Cambiar algo</button>';
 }
 /* Cuánto va hoy frente a lo que se podía gastar esta mañana. Lo apartado para metas ya no cuenta. */
 function vaHoy() {
@@ -940,8 +1002,9 @@ function avisos() {
   for (const [id, lim] of Object.entries(E.presup)) { const g = ahora[id] || 0; if (g > lim) r.push(`Te pasaste ${$$(g - lim)} del límite de ${esc(nomCat(id))}.`); else if (g >= lim * .8) r.push(`Te quedan ${$$(lim - g)} del límite de ${esc(nomCat(id))}.`); }
   const sube = Object.entries(ahora).map(([id, g]) => [id, g - (antes[id] || 0)]).filter(([id, d]) => antes[id] && d >= 20000 && d >= antes[id] * .2).sort((a, b) => b[1] - a[1])[0];
   if (sube) r.push(`Llevas ${$$(sube[1])} más en ${esc(nomCat(sube[0]))} que en ${elMes(L.sumarMes(mes, -1))} a esta fecha.`);
-  for (const d of E.deudas) if (d.sentido === 'debo' && d.cuota && L.saldoDeuda(E, d) > 0 && L.salidaDeuda(L.saldoDeuda(E, d), d.tasa, d.cuota).meses === Infinity) r.push(`La cuota de ${esc(d.nombre)} no cubre los intereses: esa deuda va a crecer.`);
+  for (const d of E.deudas) if (d.sentido === 'debo' && d.cuota && L.saldoDeuda(E, d) > 0 && L.salidaDeuda(L.saldoDeuda(E, d), L.tasaCuota(d), d.cuota).meses === Infinity) r.push(`La cuota de ${esc(d.nombre)} no cubre los intereses: esa deuda va a crecer.`);
   const s = L.saldos(E); for (const c of E.cuentas) if (c.tipo !== 'tarjeta' && s[c.id] < 0) r.push(`${esc(c.nombre)} aparece en rojo (${$$(s[c.id])}). Revisa si falta registrar un ingreso.`);
+  L.repetidos(E, h).forEach(l => r.unshift(`${esc(l[0].destino ? 'Un traspaso' : l[0].nota || nomCat(l[0].cat))} de ${$$(l[0].monto)} está anotado ${l.length} veces ${cuando(l[0].fecha)}. <button class="enlace" data-a="dejar-uno" data-id="${esc(l[0].id)}">Dejar solo uno</button>`));
   return r;
 }
 function graficaMeses() {
@@ -966,7 +1029,7 @@ const VISTAS = {
     const fila = (t, n) => n ? `<tr><td>${t}</td><td>${$$(-n)}</td></tr>` : '';
     const tope = Math.ceil(Math.max(d.libre * 1.15, 100000) / 10000) * 10000, rap = L.frecuentes(E, hoy());
     const pasado = L.sumarMes(este, -1), c = L.cierre(E, pasado, hoy()), nuevoCierre = c && E.cierreVisto !== pasado && +hoy().slice(8) <= 7;
-    return cabeza('Inicio') + (nuevoCierre ? `<div class="aviso"><span><b>Cerró ${elMes(pasado)}.</b> ${c.libre >= 0 ? `Quedaste con ${$$(c.libre)} libres.` : `Te faltaron ${$$(-c.libre)}.`}</span><button class="b p" data-a="mes-cierre" data-m="${pasado}">Ver el cierre</button></div>` : '') + `<form id="anota" class="anota" autocomplete="off"><label for="frase">¿En qué gastaste?</label><div class="par"><input id="frase" type="text" maxlength="120" enterkeyhint="done" placeholder="almuerzo 12.000" aria-describedby="frase-ve"><button class="b p">Anotar</button></div><p id="frase-ve" class="chico" role="status"></p><div id="frase-mas"></div></form>` + (rap.length ? `<section class="rapidos" aria-label="Anotar un gasto de hoy con un toque"><span>Lo de siempre</span>${rap.map(r => `<button class="b" data-a="rapido" data-k="${esc(r.clave)}">${esc(r.nota || nomCat(r.cat))} <b class="num">${plata(r.monto)}</b></button>`).join('')}</section>` : '') + `<section class="hoy"><div>${d.libre >= 0
+    return cabeza('Inicio') + (nuevoCierre ? `<div class="aviso"><span><b>Cerró ${elMes(pasado)}.</b> ${c.libre >= 0 ? `Quedaste con ${$$(c.libre)} libres.` : `Te faltaron ${$$(-c.libre)}.`}</span><button class="b p" data-a="mes-cierre" data-m="${pasado}">Ver el cierre</button></div>` : '') + `<form id="anota" class="anota" autocomplete="off"><fieldset><legend class="oculto">Qué vas a anotar</legend><div class="seg">${Object.entries(MODOS).map(([k, m]) => `<label><input type="radio" name="modo" value="${k}" ${k === modoFrase ? 'checked' : ''}>${m[0]}</label>`).join('')}</div></fieldset><label for="frase" id="frase-titulo">${MODOS[modoFrase][1]}</label><div class="par"><input id="frase" type="text" maxlength="120" enterkeyhint="done" placeholder="${MODOS[modoFrase][2]}" aria-describedby="frase-ve"><button class="b p">Anotar</button></div><p id="frase-ve" class="chico" role="status"></p><div id="frase-mas"></div></form>` + (rap.length ? `<section class="rapidos" aria-label="Anotar un gasto de hoy con un toque"><span>Lo de siempre</span>${rap.map(r => `<button class="b" data-a="rapido" data-k="${esc(r.clave)}">${esc(r.nota || nomCat(r.cat))} <b class="num">${plata(r.monto)}</b></button>`).join('')}</section>` : '') + `<section class="hoy"><div>${d.libre >= 0
       ? `<p id="rotulo">Puedes gastar cada día</p><p class="cifra num" id="cifra">${plata(d.porDia)}</p><p class="tenue">${hasta}, ${d.dias === 1 ? (d.ingreso ? 'que es mañana' : 'que es hoy') : `${d.ingreso ? 'faltan' : 'quedan'} ${d.dias} días`}</p>${vaHoy()}
         ${g && g.guardar > 0 ? `<p class="ojo"><b>Guarda ${$$(Math.min(g.guardar, d.libre))} para ${elMes(g.mes)}.</b> Tu próximo pago llega el ${nomDia(g.ingreso.fecha)}. ${g.falta ? `Aun así te faltarían ${$$(g.falta)} para los pagos de esos días.` : `Si lo guardas, en ${elMes(este)} te quedan ${$$(g.parejo)} al día.`}</p>` : ''}
         <div class="alcanza"><label for="compra">¿Me alcanza para algo de…?</label><input id="compra" class="plata" data-plata inputmode="numeric" autocomplete="off" placeholder="$0" value="${compra ? plata(compra) : ''}">
@@ -1008,7 +1071,7 @@ const VISTAS = {
   }],
   fijos: ['Ingresos y gastos fijos', () => {
     const pend = L.pendientes(E, L.sumarDias(hoy(), 31)), total = t => L.suma(E.fijos.filter(f => f.tipo === t), f => f.monto), entra = total('ingreso'), sale = total('gasto');
-    const cuotas = L.suma(E.deudas.filter(d => d.sentido === 'debo' && d.cuota && L.saldoDeuda(E, d) > 0), d => d.cuota), queda = entra - sale - cuotas;
+    const cuotas = L.suma(E.deudas.filter(d => d.sentido === 'debo' && d.cuota && L.saldoDeuda(E, d) > 0), d => d.cuota * (d.dia2 ? 2 : 1)), queda = entra - sale - cuotas;
     const parte = (t, titulo, accion, boton, vacia, nombre) => {
       const l = E.fijos.filter(f => f.tipo === t).sort((a, b) => a.dia - b.dia), p = pend.filter(x => x.tipo === t);
       return `<section class="hoja"><div class="cabeza" style="margin-bottom:8px"><h2>${titulo}</h2><button class="b p" data-a="${accion}">${boton}</button></div>${l.length || p.length ? `${l.length ? `<h3 class="grupo"><span>Cada mes</span>${$$(total(t))}</h3><ul class="lista">${l.map(f => `<li><button class="fila" data-a="fijo" data-id="${esc(f.id)}"><span class="crece"><strong>${esc(f.nombre)}</strong><span class="chico suave">El día ${f.dia}, ${esc(nomCta(f.cuenta))}</span></span>${$$(f.monto)}</button></li>`).join('')}</ul>` : ''}
@@ -1023,8 +1086,8 @@ const VISTAS = {
     const fila = d => {
       let t = d.saldo <= 0 ? 'Ya está pagada' : '';
       if (d.saldo > 0 && d.sentido === 'debo') {
-        const x = L.salidaDeuda(d.saldo, d.tasa, d.cuota);
-        t = !d.cuota ? 'Sin cuota fija' : x.meses === Infinity ? 'La cuota no cubre los intereses: la deuda va a crecer' : `Cuota de ${plata(d.cuota)}, terminas en ${plural(x.meses, 'mes', 'meses')}${x.intereses ? ` y pagas ${plata(x.intereses)} de intereses` : ''}`;
+        const x = L.salidaDeuda(d.saldo, L.tasaCuota(d), d.cuota), meses = Math.ceil(x.meses / (d.dia2 ? 2 : 1));
+        t = !d.cuota ? 'Sin cuota fija' : x.meses === Infinity ? 'La cuota no cubre los intereses: la deuda va a crecer' : `Cuota de ${plata(d.cuota)}${d.dia2 ? ` cada quincena (${[d.dia, d.dia2].sort((a, b) => a - b).join(' y ')}), te faltan ${plural(x.meses, 'cuota', 'cuotas')} y` : ','} terminas en ${plural(meses, 'mes', 'meses')}${x.intereses ? ` y pagas ${plata(x.intereses)} de intereses` : ''}`;
         if (d.tasa) t += `. Interés del ${String(d.tasa).replace('.', ',')}% mensual`;
       }
       return `<li class="envuelve"><button class="fila" data-a="deuda" data-id="${esc(d.id)}"><span class="crece"><strong>${esc(d.nombre)}</strong><span class="chico suave">${t || 'Sin fecha'}</span>${d.inicial > d.saldo ? barra(d.inicial - d.saldo, d.inicial) : ''}</span>${$$(Math.max(0, d.saldo))}</button>${d.saldo > 0 ? `<button class="b" data-a="abono" data-id="${esc(d.id)}">${d.sentido === 'debo' ? 'Registrar pago' : 'Me pagó'}</button>` : ''}</li>`;
@@ -1094,7 +1157,7 @@ function pintar() {
     : !PC && vista !== 'datos' && E.movs.length >= 5 && dc > 7 ? `<div class="aviso"><span>${dc === Infinity ? 'Aún no tienes copia de seguridad.' : `Tu última copia es de hace ${dc} días.`}</span><button class="b" data-a="copia">Descargar copia</button></div>` : '';
   $('main').innerHTML = aviso + VISTAS[vista][1](); calcular(); pintarCompra(); pintarFrase();
 }
-function ir(v) { vista = v; mesCierre = ''; compra = 0; diaVisto = ''; mesCal = ''; $('#menu').classList.remove('abierto'); $('.abre-menu').setAttribute('aria-expanded', 'false'); pintar(); scrollTo(0, 0); }
+function ir(v) { vista = v; modoFrase = 'gasto'; mesCierre = ''; compra = 0; diaVisto = ''; mesCal = ''; $('#menu').classList.remove('abierto'); $('.abre-menu').setAttribute('aria-expanded', 'false'); pintar(); scrollTo(0, 0); }
 
 
 /* ===== Entrada: crear la contraseña, abrir, recuperar y bloquear ===== */
@@ -1321,8 +1384,9 @@ const ACC = {
   'mes-cal': d => { mesCal = d.m === L.mesDe(hoy()) ? '' : d.m; diaVisto = ''; $('#calendario').innerHTML = calendario(); pintarCompra(); $('#calendario .pasa h2').scrollIntoView({ block: 'nearest' }); },
   dia: d => { diaVisto = d.f; for (const b of document.querySelectorAll('.d')) b.setAttribute('aria-pressed', b.dataset.f === d.f); $('#detalle').innerHTML = detalleDia(d.f); },
   probar: d => { compra = +d.n; $('#compra').value = plata(compra); $('#compra-barra').value = compra; pintarCompra(); $('#compra-barra').focus({ preventScroll: true }); },
-  rapido: d => { const r = L.frecuentes(E, hoy()).find(x => x.clave === d.k); if (r) guardar(() => { E.movs.push({ id: nid(), tipo: 'gasto', monto: r.monto, nota: r.nota, cuenta: r.cuenta, fecha: hoy(), cat: r.cat }); }, `${r.nota || nomCat(r.cat)}, ${plata(r.monto)}: anotado en ${nomCta(r.cuenta)}.`); },
-  'frase-cambia': () => { const r = L.leerGasto(E, $('#frase').value, hoy(), cuentaUsual()); if (r) { delete r.planeado; formMov(r); } },
+  rapido: d => { const r = L.frecuentes(E, hoy()).find(x => x.clave === d.k); if (!r) return; const m = { tipo: 'gasto', monto: r.monto, nota: r.nota, cuenta: r.cuenta, fecha: hoy(), cat: r.cat }, ya = avisoRepetido(m), poner = () => guardar(() => { E.movs.push({ id: nid(), ...m }); }, `${r.nota || nomCat(r.cat)}, ${plata(r.monto)}: anotado en ${nomCta(r.cuenta)}.`); if (ya) confirmar('¿Lo anoto otra vez?', ya, 'Sí, anotarlo', poner); else poner(); },
+  'dejar-uno': d => { const l = L.repetidos(E, hoy()).find(x => x[0].id === d.id); if (!l) return; const q = new Set(l.slice(1).map(m => m.id)); guardar(() => { E.movs = E.movs.filter(m => !q.has(m.id)); }, `Quedó uno. ${q.size === 1 ? 'Se quitó 1 repetido' : `Se quitaron ${q.size} repetidos`}.`); },
+  'frase-cambia': () => { const r = leerFrase(); if (r && !r.sinCuentas) { delete r.planeado; formMov(r); } },
   comprar: () => formMov({ monto: compra }), 'sin-compra': () => { compra = 0; $('#compra').value = ''; $('#compra-barra').value = 0; pintarCompra(); $('#compra').focus(); },
   bloquear, empezar: () => { puerta = 'crear'; pintar(); scrollTo(0, 0); }, olvide: () => { puerta = 'codigo'; pintar(); }, 'volver-presenta': () => { puerta = 'presenta'; pintar(); scrollTo(0, 0); }, 'volver-abrir': () => { puerta = 'abrir'; pintar(); }, 'cambiar-clave': formClave, 'otro-codigo': formCodigo,
   csv: () => E.movs.length ? descargar(`Movimientos ${hoy()}.csv`, aCSV(), 'text/csv') : tostada('Todavía no hay movimientos.'), carpeta: () => PC.abrirCarpeta(), restaurar: () => $('#archivo').click(), agregar: () => $('#novedades').click(),
@@ -1335,9 +1399,9 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('submit', e => {
   if (e.target.id === 'anota') {
-    e.preventDefault(); const i = $('#frase'), r = L.leerGasto(E, i.value, hoy(), cuentaUsual());
-    if (!r || r.planeado && !e.submitter?.matches('.enlace')) { i.focus(); return; }
-    const { planeado, ...m } = r; return guardar(() => { E.movs.push({ id: nid(), ...m }); }, `${m.nota || nomCat(m.cat)}, ${plata(m.monto)}: anotado en ${nomCta(m.cuenta)}.`);
+    e.preventDefault(); const i = $('#frase'), r = leerFrase();
+    if (!r || r.sinCuentas || (r.planeado || avisoRepetido(r)) && !e.submitter?.matches('.enlace')) { i.focus(); return; }
+    const { planeado, ...m } = r; modoFrase = 'gasto'; return guardar(() => { E.movs.push({ id: nid(), ...m }); }, m.destino ? `${plata(m.monto)} pasaron de ${nomCta(m.cuenta)} a ${nomCta(m.destino)}.` : `${m.nota || nomCat(m.cat)}, ${plata(m.monto)}: anotado en ${nomCta(m.cuenta)}.`);
   }
   if (e.target.id !== 'arranque') return; e.preventDefault(); errorLectura = '';
   const m = n => L.leerMonto(e.target.elements[n].value);
@@ -1346,6 +1410,7 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('change', e => {
   const i = e.target;
+  if (i.name === 'modo') return ponerModo(i.value);
   if (i.id === 'mes-cat') { mesVisto = i.value; pintar(); $('#mes-cat').focus(); }
   if (/^v-(mes|tipo|cat|cuenta)$/.test(i.id)) { filtro[i.id.slice(2)] = i.value; $('#lista-movs').innerHTML = listaMovs(); }
   if (i.id === 'novedades' && i.files[0]) { agregarNovedades(i.files[0]); i.value = ''; }

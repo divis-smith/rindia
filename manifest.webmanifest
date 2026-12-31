@@ -3,7 +3,7 @@
   "short_name": "Rindia",
   "description": "Sabes cuánto puedes gastar cada día. Tus datos quedan cifrados en tu equipo.",
   "lang": "es-CO",
-  "id": "./",
+  "id": "/rindia/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
