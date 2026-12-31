@@ -229,6 +229,9 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-i
   .puerta:not(.grande) .portada{padding-bottom:20px} .puerta:not(.grande) .portada>:not(.marca){display:none}
   .lema{font-size:41px} .dias>div{height:58px} .ahora b{font-size:26px} .dias>.ahora{padding:0 12px;font-size:14px} .inicio{padding:30px 20px 48px} .pasar{margin-top:28px}
 }
+
+/* Entrar con huella: el botón va primero y la contraseña queda de segunda */
+.b.huella{width:100%;margin:22px 0 14px;min-height:54px;font-size:18px} form.segunda{margin-top:14px} form.segunda .b.p{background:none;color:var(--tinta);border-color:var(--borde)}
 </style>
 </head>
 <body class="solo">
@@ -419,7 +422,6 @@ const Logica = (() => {
     return r;
   }
 
-  /* Gastos que se repiten (dos días distintos o más en 45 días) para anotarlos con un toque. Usa el valor más repetido; si empatan, el más nuevo. */
   /* Lo que se paga una vez al mes no es un gasto de todos los días. */
   const esMensual = m => ['c2', 'c9'].includes(m.cat) || /\b(arriendo|alquiler|administracion|internet|luz|energia|semestre|matricula)\b/.test(llano(m.nota || ''));
   const mismo = (a, b) => a.tipo === b.tipo && llano(a.nota || '') === llano(b.nota || '') && (a.tipo === 'transferencia' ? a.cuenta === b.cuenta && a.destino === b.destino : a.nota || b.nota ? true : a.cat === b.cat);
@@ -431,6 +433,7 @@ const Logica = (() => {
     for (const m of e.movs) if (!esPlaneado(m) && m.fecha > desde) { const k = JSON.stringify([m.tipo, llano(m.nota || ''), m.nota ? '' : m.cat, m.cuenta, m.destino, m.monto, m.fecha]); g.set(k, [...(g.get(k) || []), m]); }
     return [...g.values()].filter(l => l.length >= (l[0].tipo === 'gasto' && esMensual(l[0]) ? 2 : 3));
   }
+  /* Gastos que se repiten (dos días distintos o más en 45 días) para anotarlos con un toque. Usa el valor más repetido; si empatan, el más nuevo. */
   function frecuentes(e, hoy, cuantos = 4) {
     const g = new Map(), desde = sumarDias(hoy, -45);
     const movs = e.movs.filter(m => m.tipo === 'gasto' && !esPlaneado(m) && !esMensual(m) && m.fecha > desde && m.fecha <= hoy).map((m, i) => [m, i]).sort((a, b) => a[0].fecha < b[0].fecha ? 1 : a[0].fecha > b[0].fecha ? -1 : b[1] - a[1]).map(x => x[0]);
@@ -628,11 +631,15 @@ const Clave = (() => {
     const k = await derivar(secreto, de64(caja.sal), caja.iter);
     try { return new Uint8Array(await S.decrypt({ name: 'AES-GCM', iv: de64(caja.iv) }, k, de64(caja.c))); } catch { return null; }
   }
+  /* Para un secreto que ya es azar puro (el que entrega el equipo con la huella): basta HKDF, sin repetir 600.000 veces. */
+  async function derivarSecreto(s, sal) { return S.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: sal, info: bytes('rindia-huella-1') }, await S.importKey('raw', s, 'HKDF', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); }
   const llave = raw => S.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
   function nuevoCodigo() { const l = [...azar(20)].map(b => ALFABETO[b % 32]).join(''); return l.match(/.{5}/g).join('-'); }
 
   return {
-    hay: !!S, nuevoCodigo, llave,
+    hay: !!S, nuevoCodigo, llave, azar, b64, de64,
+    async conSecreto(raw, s, sal) { const iv = azar(12); return { iv: b64(iv), c: b64(await S.encrypt({ name: 'AES-GCM', iv }, await derivarSecreto(s, sal), raw)) }; },
+    async abrirConSecreto(caja, s, sal) { try { return new Uint8Array(await S.decrypt({ name: 'AES-GCM', iv: de64(caja.iv) }, await derivarSecreto(s, sal), de64(caja.c))); } catch { return null; } },
     nuevaLlave: () => azar(32),
     esSobre: x => !!x && x.app === 'mis-finanzas' && x.cifrado === 1 && !!x.porClave && !!x.porCodigo && typeof x.datos === 'string',
     conClave: async (raw, clave) => ({ porClave: await cerrar(raw, normal.clave(clave)) }),
@@ -1113,7 +1120,7 @@ const VISTAS = {
     <p class="suave chico" style="margin-top:16px;max-width:72ch">Son cálculos para comparar. No incluyen seguros, cuota de manejo, retenciones ni impuestos; confirma con la entidad.</p>`],
   datos: ['Copias y ajustes', () => cabeza('Copias y ajustes', '') + `<div class="dos" style="margin-top:0"><div class="pila"><section class="hoja"><h2>Copia de seguridad</h2>${PC ? `<p>Cada día que la uses se guarda sola una copia en este computador. Se conservan las últimas 30.</p><p class="chico suave" style="margin-top:8px;overflow-wrap:anywhere">${esc(PC.carpeta)}</p><p style="margin-top:8px">Por si se daña el computador, descarga una de vez en cuando y guárdala en una USB o en Drive.</p>` : `<p>Tus datos están solo en este ${window.Movil || (WEB && INSTALADA) ? APARATO + '. Si desinstalas la aplicación o cambias de equipo' : 'navegador. Si borras los datos de navegación o cambias de computador'}, se pierden. Guarda una copia cada semana.</p><p class="suave" style="margin-top:8px">${E.ultimaCopia ? `Última copia: ${nomDia(E.ultimaCopia)} de ${E.ultimaCopia.slice(0, 4)}.` : 'Todavía no has guardado ninguna copia.'}</p>`}<div class="acciones">${llave ? '<button class="b p" data-a="copia">Descargar copia</button>' : ''}<button class="b" data-a="restaurar">Cargar una copia</button>${PC ? '<button class="b" data-a="carpeta">Abrir carpeta de copias</button>' : ''}<button class="b" data-a="csv">Pasar movimientos a Excel</button></div><input type="file" id="archivo" accept=".json,application/json" hidden></section>
     <section class="hoja"><h2>Agregar movimientos</h2><p>Suma los movimientos de un archivo a lo que ya tienes. Antes de guardar ves la lista y eliges cuáles entran.</p><div class="acciones"><button class="b" data-a="agregar">Elegir archivo</button></div><input type="file" id="novedades" accept=".json,application/json" hidden></section>
-    ${llave ? `<section class="hoja"><h2>Contraseña</h2><p>La aplicación se bloquea sola después de ${MIN_BLOQUEO} minutos sin uso. Las copias también quedan protegidas; el archivo para Excel no.</p><div class="acciones"><button class="b" data-a="cambiar-clave">Cambiar contraseña</button><button class="b" data-a="otro-codigo">Crear otro código</button></div></section>` : ''}
+    ${llave ? `<section class="hoja"><h2>Contraseña</h2><p>La aplicación se bloquea sola después de ${MIN_BLOQUEO} minutos sin uso. Las copias también quedan protegidas; el archivo para Excel no.</p><div class="acciones"><button class="b" data-a="cambiar-clave">Cambiar contraseña</button><button class="b" data-a="otro-codigo">Crear otro código</button></div></section>${Huella.puesta() ? `<section class="hoja"><h2>Entrar con ${Huella.nombre}</h2><p>Está activado en este ${APARATO}. Tu contraseña y tu código de recuperación siguen sirviendo.</p><div class="acciones"><button class="b" data-a="quitar-huella">Desactivar</button></div></section>` : Huella.sirve ? `<section class="hoja"><h2>Entrar con ${Huella.nombre}</h2><p>Abre Rindia sin escribir la contraseña cada vez.</p><div class="acciones"><button class="b p" data-a="poner-huella">Activar</button></div></section>` : ''}` : ''}
     <section class="hoja"><h2>Empezar de cero</h2><p>Borra todo lo que has registrado. Tu contraseña se conserva.</p><div class="acciones"><button class="b peligro" data-a="borrar-todo">Borrar todo</button></div>${privacidad}</section></div>
     <section class="hoja"><h2>Categorías</h2><ul class="lista">${E.cats.map(c => `<li><button class="fila" data-a="cat" data-id="${esc(c.id)}"><span class="crece"><strong>${esc(c.nombre)}</strong></span><span class="suave chico">${c.tipo === 'gasto' ? 'Gasto' : 'Ingreso'}</span></button></li>`).join('')}</ul><div class="acciones"><button class="b" data-a="cat">Nueva categoría</button></div></section></div>`],
 };
@@ -1148,7 +1155,7 @@ function bienvenida() {
 }
 function pintar() {
   diaPintado = hoy();
-  if (puerta) { document.body.classList.add('solo'); $('main').innerHTML = entrada(`<div class="inicio">${PUERTAS[puerta]()}</div>`, puerta === 'presenta' || puerta === 'instalar'); $('#p-una')?.focus(); return; }
+  if (puerta) { document.body.classList.add('solo'); $('main').innerHTML = entrada(`<div class="inicio">${PUERTAS[puerta]()}</div>`, puerta === 'presenta' || puerta === 'instalar'); ($('button.huella') || $('#p-una'))?.focus(); return; }
   const sin = !E.cuentas.length; document.body.classList.toggle('solo', sin);
   $('#menu nav').innerHTML = Object.entries(VISTAS).filter(([, [t]]) => t).map(([k, [t]]) => `<button data-ir="${k}" ${k === vista ? 'aria-current="page"' : ''}>${t}</button>`).join('') + (llave ? '<button data-a="bloquear">Bloquear</button>' : '');
   if (sin) { $('main').innerHTML = entrada(bienvenida()); return; }
@@ -1185,6 +1192,7 @@ function arrancar() {
 function bloquear() {
   if (!llave) return;
   if (dlg.open) dlg.close();
+  $('#menu').classList.remove('abierto'); $('.abre-menu').setAttribute('aria-expanded', 'false');
   cola = cola.then(() => { sobre = JSON.parse(Disco.leer()); llave = null; rawTemporal = null; codigoVisible = ''; E = nuevo(); anterior = null; F = null; filtro.texto = ''; dlg.innerHTML = ''; $('#tostada').hidden = true; vista = 'inicio'; puerta = 'abrir'; pintar(); });
 }
 async function entrar(raw) { llave = await Clave.llave(raw); E = L.validar(JSON.parse(await Clave.leer(sobre, llave))); puerta = ''; ultimoUso = Date.now(); }
@@ -1196,7 +1204,7 @@ async function ponerClave(clave) { // sirve para la primera vez y para después 
   const raw = rawTemporal || Clave.nuevaLlave(), codigo = Clave.nuevoCodigo(), antes = rawTemporal;
   sobre = { ...await Clave.conClave(raw, clave), ...await Clave.conCodigo(raw, codigo) };
   llave = await Clave.llave(raw); rawTemporal = null;
-  if (!antes) { E = pendiente || nuevo(); pendiente = null; }
+  if (!antes) { E = pendiente || nuevo(); pendiente = null; Huella.quitar(); }
   persistir(); await cola; if (!antes) await cifrarCopiasViejas();
   codigoVisible = codigo; puerta = 'codigo-nuevo'; ultimoUso = Date.now();
 }
@@ -1243,7 +1251,7 @@ const PUERTAS = {
     ${errorLectura ? '<p class="error" style="margin-top:14px">Había datos guardados que no se pudieron leer. Si tienes una copia de seguridad, cárgala antes de seguir.</p>' : ''}
     <form data-puerta="crear">${campoClave('una', 'Contraseña', 1, `Mínimo ${MIN_CLAVE} caracteres. Una frase corta es más segura y fácil de recordar.`)}${campoClave('dos', 'Escríbela otra vez', 1)}${verClave}<div class="error" role="alert" hidden></div><button class="b p">Crear contraseña</button></form>
     <div class="acciones"><button class="enlace" data-a="restaurar">Cargar una copia</button>${pendiente || errorLectura || (WEB && ES_IOS && !INSTALADA) ? '' : '<button class="enlace" data-a="volver-presenta">Volver</button>'}</div>${archivoCopia}`,
-  abrir: () => `<h1>Hola de nuevo</h1><p>Escribe tu contraseña para ver tus cuentas.</p><form data-puerta="abrir">${campoClave('una', 'Contraseña')}${verClave}<div class="error" role="alert" hidden></div><button class="b p">Entrar</button></form><div class="acciones"><button class="enlace" data-a="olvide">Olvidé mi contraseña</button></div>`,
+  abrir: () => `<h1>Hola de nuevo</h1>${Huella.puesta() ? `<button class="b p huella" data-a="huella">Entrar con ${Huella.nombre}</button><div class="error" id="huella-mal" role="alert" hidden></div><p>O escribe tu contraseña.</p>` : '<p>Escribe tu contraseña para ver tus cuentas.</p>'}<form data-puerta="abrir" ${Huella.puesta() ? 'class="segunda"' : ''}>${campoClave('una', 'Contraseña')}${verClave}<div class="error" role="alert" hidden></div><button class="b p">Entrar</button></form><div class="acciones"><button class="enlace" data-a="olvide">Olvidé mi contraseña</button></div>`,
   codigo: () => `<h1>Usa tu código de recuperación</h1><p>Es el código de 20 letras y números que guardaste al crear la contraseña.</p><form data-puerta="codigo"><div class="campo"><label for="p-una">Código</label><input id="p-una" name="una" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX-XXXXX-XXXXX"></div><div class="error" role="alert" hidden></div><button class="b p">Continuar</button></form><div class="acciones"><button class="enlace" data-a="volver-abrir">Volver</button></div>`,
   nueva: () => `<h1>Crea una contraseña nueva</h1><p>Tus datos están completos. También te daremos un código nuevo; el anterior deja de servir.</p><form data-puerta="crear">${campoClave('una', 'Contraseña nueva', 1, `Mínimo ${MIN_CLAVE} caracteres.`)}${campoClave('dos', 'Escríbela otra vez', 1)}${verClave}<div class="error" role="alert" hidden></div><button class="b p">Guardar contraseña</button></form>`,
   'codigo-nuevo': () => `<h1>Guarda este código</h1><p>Si olvidas la contraseña, es la única forma de recuperar tus datos. Nadie más lo tiene. Anótalo en papel o guárdalo fuera de este ${APARATO}.</p><p class="codigo">${codigoVisible}</p><form data-puerta="guardado"><label class="check"><input type="checkbox" name="una"><span>Ya lo guardé en un lugar seguro</span></label><div class="error" role="alert" hidden></div><button class="b p">Continuar</button></form>`,
@@ -1255,7 +1263,7 @@ const PASOS = {
     await ponerClave(v.una);
   },
   async abrir(v) {
-    const raw = await Clave.abrirConClave(sobre, v.una);
+    Huella.cancelar(); const raw = await Clave.abrirConClave(sobre, v.una);
     if (!raw) return 'Esa contraseña no es. Revisa las mayúsculas.';
     try { await entrar(raw); } catch { llave = null; return 'La contraseña es correcta, pero los datos guardados están dañados. Carga una copia de seguridad en una instalación nueva.'; }
   },
@@ -1305,8 +1313,83 @@ function pedirClaveCopia(copia, usar) {
 for (const t of ['pointerdown', 'keydown', 'wheel', 'touchmove']) addEventListener(t, () => ultimoUso = Date.now(), { passive: true });
 const revisarBloqueo = () => { if (llave && !puerta && Date.now() - ultimoUso > MIN_BLOQUEO * 6e4) bloquear(); };
 setInterval(revisarBloqueo, 15000);
-document.addEventListener('visibilitychange', () => { if (document.hidden) { ocultoDesde = Date.now(); return; } if (ES_CEL && !puerta && Date.now() - ocultoDesde > 6e4) bloquear(); else revisarBloqueo(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { ocultoDesde = Date.now(); return; } if (ES_CEL && !puerta && Date.now() - ocultoDesde > 6e4) { bloquear(); cola.then(() => entrarConHuella(true)); } else revisarBloqueo(); });
 addEventListener('storage', e => { if (e.key === CLAVE) bloquear(); }); // se cambió en otra pestaña
+/* ===== Entrar con huella, Face ID o Windows Hello =====
+   El equipo guarda una llave de acceso que solo se usa después de reconocer a la persona. Con ella entrega siempre el mismo secreto
+   (extensión PRF de WebAuthn), y ese secreto abre otra copia cerrada de la llave de los datos. Rindia nunca recibe la huella.
+   Se guarda aparte, solo en este equipo: no va en las copias. La contraseña y el código siguen sirviendo. */
+const Huella = (() => {
+  const LUGAR = CLAVE + '-huella', SECRETO = { publicKey: { timeout: 60000 } };
+  const leer = () => { try { return JSON.parse(localStorage.getItem(LUGAR)) || {}; } catch { return {}; } };
+  const poner = x => localStorage.setItem(LUGAR, JSON.stringify(x));
+  let sirve = false, turno = null;
+  const falla = t => Object.assign(new Error(t), { propia: true });
+  /* Una sola petición a la vez: la nueva cancela la anterior. */
+  function pedir(que, opciones) { turno?.abort(); turno = new AbortController(); return navigator.credentials[que]({ publicKey: { ...SECRETO.publicKey, challenge: Clave.azar(32), ...opciones }, signal: turno.signal }); }
+  const secreto = c => { const s = c?.getClientExtensionResults?.().prf?.results?.first; return s && s.byteLength === 32 ? new Uint8Array(s) : null; };
+  const usar = (id, sal) => pedir('get', { rpId: location.hostname, allowCredentials: [{ type: 'public-key', id, transports: ['internal'] }], userVerification: 'required', extensions: { prf: { eval: { first: sal } } } }).then(secreto);
+  /* Le avisa al administrador de contraseñas que esa llave ya no se usa, si sabe escucharlo. */
+  function botar(id) { try { PublicKeyCredential.signalUnknownCredential?.({ rpId: location.hostname, credentialId: Clave.b64(id).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') })?.catch(() => {}); } catch {} }
+
+  return {
+    nombre: ES_IOS ? 'Face ID o Touch ID' : ES_CEL ? 'huella' : 'huella o Windows Hello',
+    get sirve() { return sirve; },
+    puesta: () => WEB && !!window.PublicKeyCredential && !!leer().caja,
+    async revisar() {
+      if (!WEB || !window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials?.create) return;
+      if (!await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()) return;
+      const c = await PublicKeyCredential.getClientCapabilities?.().catch(() => null);
+      sirve = c?.['extension:prf'] !== false;
+    },
+    async activar(raw) {
+      const antes = leer(), usuario = antes.usuario || Clave.b64(Clave.azar(16)), sal = Clave.azar(32); // el mismo usuario reemplaza la llave anterior de este equipo
+      const c = await pedir('create', {
+        rp: { id: location.hostname, name: 'Rindia' }, user: { id: Clave.de64(usuario), name: 'Rindia', displayName: 'Mis cuentas en Rindia' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], attestation: 'none',
+        authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', requireResidentKey: true, userVerification: 'required' }, extensions: { prf: { eval: { first: sal } } },
+      });
+      const id = new Uint8Array(c.rawId); let s = secreto(c);
+      try {
+        if (!s && c.getClientExtensionResults().prf?.enabled) s = await usar(id, sal); // hay equipos que solo entregan el secreto al entrar
+        if (!s) throw falla('Este equipo reconoce tu huella, pero todavía no permite usarla para abrir datos cifrados. Sigue entrando con tu contraseña.');
+      } catch (e) { botar(id); throw e; }
+      poner({ usuario, caja: { id: Clave.b64(id), sal: Clave.b64(sal), ...await Clave.conSecreto(raw, s, sal) } });
+    },
+    async abrir() {
+      const { caja } = leer(), s = await usar(Clave.de64(caja.id), Clave.de64(caja.sal));
+      if (!s) throw falla('El equipo no entregó la llave. Entra con tu contraseña.');
+      const raw = await Clave.abrirConSecreto(caja, s, Clave.de64(caja.sal));
+      if (!raw) { this.quitar(); throw falla('Esa huella ya no abre estos datos. Entra con tu contraseña y actívala otra vez.'); }
+      return raw;
+    },
+    quitar() { const { usuario, caja } = leer(); if (!caja) return; poner({ usuario }); botar(Clave.de64(caja.id)); },
+    cancelar() { turno?.abort(); turno = null; },
+  };
+})();
+/* `solo` es cuando Rindia la pide sin que la persona toque el botón: si falla, no muestra error. */
+async function entrarConHuella(solo) {
+  if (puerta !== 'abrir' || !Huella.puesta()) return;
+  const er = $('#huella-mal'), mostrar = t => { const e = $('#huella-mal'); if (e && !solo) { e.textContent = t; e.hidden = false; } }; if (er) er.hidden = true;
+  let raw; try { raw = await Huella.abrir(); } catch (e) {
+    if (e.name === 'AbortError') return;
+    if (!Huella.puesta() && puerta === 'abrir') { pintar(); return tostada(e.message); }
+    return mostrar(e.propia ? e.message : 'No se pudo usar la huella. Toca el botón otra vez o escribe tu contraseña.');
+  }
+  if (puerta !== 'abrir') return; // ya entró con la contraseña
+  try { await entrar(raw); } catch { llave = null; Huella.quitar(); pintar(); return tostada('Esa huella ya no abre estos datos. Entra con tu contraseña.'); }
+  pintar(); scrollTo(0, 0);
+}
+function formHuella() {
+  formulario({ titulo: `Entrar con ${Huella.nombre}`, boton: 'Activar', v: {}, campos: () => [
+    { t: 'texto', l: 'Escribe tu contraseña una vez y después confirma en tu equipo. Rindia no ve ni guarda tu huella.' }, { n: 'actual', t: 'password', l: 'Contraseña', foco: 1 },
+    { t: 'texto', l: `Cualquiera que pueda desbloquear este ${APARATO} con su huella, su cara o el PIN también podría entrar. Tu contraseña y tu código siguen sirviendo: no los pierdas.` }],
+    revisar: async v => {
+      const raw = await Clave.abrirConClave(sobre, v.actual); if (!raw) return 'Esa contraseña no es.';
+      try { await Huella.activar(raw); return ''; } catch (e) { return e.propia ? e.message : e.name === 'NotAllowedError' || e.name === 'AbortError' ? 'No se confirmó. Toca Activar para intentarlo otra vez.' : 'Este equipo no dejó activar la huella. Sigue entrando con tu contraseña.'; }
+    },
+    guardar: () => { pintar(); tostada('Listo. La próxima vez entras sin escribir la contraseña.'); } });
+}
 
 
 function descargar(nombre, texto, tipo, listo) {
@@ -1341,7 +1424,7 @@ async function cargarCopia(archivo) {
   const usar = (x, raw, conCodigo) => {
     if (!llave) { // primera vez en este equipo
       if (!cifrada) { pendiente = x; errorLectura = ''; puerta = 'crear'; return pintar(); }
-      sobre = cifrada; E = x; rawTemporal = conCodigo ? raw : null;
+      Huella.quitar(); sobre = cifrada; E = x; rawTemporal = conCodigo ? raw : null;
       return Clave.llave(raw).then(k => { llave = k; puerta = conCodigo ? 'nueva' : ''; ultimoUso = Date.now(); persistir(); pintar(); tostada(conCodigo ? 'Copia cargada.' : 'Copia cargada. Desde ahora entras con la contraseña de esa copia.'); });
     }
     const poner = () => guardar(() => { E = x; }, `Copia cargada: ${plural(x.movs.length, 'movimiento', 'movimientos')}.`);
@@ -1388,6 +1471,7 @@ const ACC = {
   'dejar-uno': d => { const l = L.repetidos(E, hoy()).find(x => x[0].id === d.id); if (!l) return; const q = new Set(l.slice(1).map(m => m.id)); guardar(() => { E.movs = E.movs.filter(m => !q.has(m.id)); }, `Quedó uno. ${q.size === 1 ? 'Se quitó 1 repetido' : `Se quitaron ${q.size} repetidos`}.`); },
   'frase-cambia': () => { const r = leerFrase(); if (r && !r.sinCuentas) { delete r.planeado; formMov(r); } },
   comprar: () => formMov({ monto: compra }), 'sin-compra': () => { compra = 0; $('#compra').value = ''; $('#compra-barra').value = 0; pintarCompra(); $('#compra').focus(); },
+  huella: () => entrarConHuella(), 'poner-huella': formHuella, 'quitar-huella': () => { Huella.quitar(); pintar(); tostada('Desactivado. Desde ahora entras con tu contraseña.'); },
   bloquear, empezar: () => { puerta = 'crear'; pintar(); scrollTo(0, 0); }, olvide: () => { puerta = 'codigo'; pintar(); }, 'volver-presenta': () => { puerta = 'presenta'; pintar(); scrollTo(0, 0); }, 'volver-abrir': () => { puerta = 'abrir'; pintar(); }, 'cambiar-clave': formClave, 'otro-codigo': formCodigo,
   csv: () => E.movs.length ? descargar(`Movimientos ${hoy()}.csv`, aCSV(), 'text/csv') : tostada('Todavía no hay movimientos.'), carpeta: () => PC.abrirCarpeta(), restaurar: () => $('#archivo').click(), agregar: () => $('#novedades').click(),
   'borrar-todo': () => confirmar('Borrar todo', 'Se borran tus cuentas, movimientos, deudas y metas. Descarga una copia antes si quieres conservarlos.', 'Borrar todo', () => { vista = 'inicio'; guardar(() => { E = nuevo(); }, 'Todo quedó borrado.'); }),
@@ -1426,7 +1510,7 @@ document.addEventListener('input', e => {
 });
 // Botón atrás de Android: devuelve true si ya hizo algo.
 window.atras = () => { if (dlg.open) { dlg.close(); return true; } if (puerta === 'codigo') { ACC['volver-abrir'](); return true; } if (puerta === 'crear' && !pendiente && !errorLectura) { puerta = 'presenta'; pintar(); return true; } if (!puerta && vista !== 'inicio') { ir('inicio'); return true; } return false; };
-if (Clave.hay) { arrancar(); pintar(); }
+if (Clave.hay) { arrancar(); pintar(); if (ES_CEL && !document.hidden) entrarConHuella(true); Huella.revisar().then(() => { if (!puerta && vista === 'datos') pintar(); }).catch(() => {}); }
 else if (window.Movil?.recargar) Movil.recargar();
 else { document.body.classList.add('solo'); $('main').innerHTML = '<div class="inicio"><h1>No se puede cifrar aquí</h1><p style="margin-top:12px">Este navegador no permite proteger tus datos. Abre el archivo desde tu computador con Chrome o Edge actualizado.</p></div>'; }
 // Va de último y protegido: hay navegadores que niegan este permiso, y la aplicación debe abrir igual.
